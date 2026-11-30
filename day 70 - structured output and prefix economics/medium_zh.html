@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>Day 70 — 結構化輸出與前綴經濟學：agent 可以吐什麼，又必須重送什麼</title>
+<style>
+body   { max-width: 46rem; margin: 3rem auto; padding: 0 1.5rem;
+         font-family: Georgia, 'Times New Roman', serif; font-size: 20px;
+         line-height: 1.7; color: #191919; background: #fff; }
+h1     { font-size: 2.1em; line-height: 1.2; margin: 0 0 .6em; }
+h2     { font-size: 1.5em; line-height: 1.3; margin: 1.8em 0 .4em; }
+h3     { font-size: 1.2em; margin: 1.5em 0 .3em; }
+p      { margin: 0 0 1.2em; }
+a      { color: #191919; }
+img    { max-width: 100%; display: block; margin: 1.6em auto; }
+pre    { background: #f2f2f2; border-radius: 4px; padding: 1em 1.2em;
+         overflow-x: auto; font-size: 15px; line-height: 1.5;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; }
+code   { background: #f2f2f2; padding: .1em .35em; border-radius: 3px;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; font-size: .85em; }
+pre code { background: none; padding: 0; font-size: inherit; }
+blockquote { border-left: 3px solid #191919; margin: 0 0 1.2em; padding-left: 1.2em;
+             font-style: italic; }
+hr     { border: none; border-top: 1px solid #ddd; margin: 2.5em 0; }
+li     { margin: .3em 0; }
+</style>
+</head>
+<body>
+<h1>Day 70 — 結構化輸出與前綴經濟學：agent 可以吐什麼，又必須重送什麼</h1>
+<p>程式碼：<a href="https://github.com/KingRei/100DaysPython/tree/master/day%2070%20-%20structured%20output%20and%20prefix%20economics">day 70 on GitHub</a></p>
+<p><em>100 Days of Python - day 70</em></p>
+<p>同一個 agent 的兩個數字。<strong>它吐出來的 JSON 裡有 63% 的 token 根本不是選擇</strong>——那一步只有一個 合法接續，模型沒有被問過。而<strong>這個 agent 任何一輪送出去的內容有 96% 之前已經送過</strong>——一樣的 system prompt、一樣的工具、一樣的歷史。</p>
+<p>兩個都是對「token 形狀」的約束而不是對模型的約束，兩個都量得出來，而且兩個在你去看之前都 是隱形的。</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2070%20-%20structured%20output%20and%20prefix%20economics/imgs/day70_overview.png">
+<h2>schema 是一台只回答一個問題的機器</h2>
+<p>解碼真正需要 JSON schema 給的只有一件事：<em>到目前為止吐了這些，下一個 token 可以是什麼</em>。</p>
+<pre><code>def allowed(self):
+    &quot;&quot;&quot;The set of tokens that can legally come next.&quot;&quot;&quot;
+    s, sch = self.state, self.schema[&#x27;properties&#x27;]
+    if s == &#x27;start&#x27;:
+        return [&#x27;{&#x27;]
+    if s == &#x27;want_key&#x27;:
+        return [&#x27;&quot;&#x27;] if self.keys_left else [&#x27;}&#x27;]
+    if s == &#x27;in_key&#x27;:
+        return list(self.keys_left)
+    if s == &#x27;close_key&#x27;:
+        return [&#x27;&quot;&#x27;]
+    if s == &#x27;colon&#x27;:
+        return [&#x27;:&#x27;]
+    ...
+
+def mask(self):
+    &quot;&quot;&quot;The vector the sampler actually multiplies by - one bit per token.&quot;&quot;&quot;
+    ok = set(self.allowed())
+    return [1 if t in ok else 0 for t in self.vocab]</code></pre>
+<pre><code>state start        allowed [&#x27;{&#x27;]
+state want_key     allowed [&#x27;&quot;&#x27;]
+state in_key       allowed [&#x27;id&#x27;, &#x27;severity&#x27;, &#x27;confidence&#x27;, &#x27;tags&#x27;, &#x27;summary&#x27;]
+state colon        allowed [&#x27;:&#x27;]
+state value        allowed [&#x27;&quot;&#x27;]
+state enum_value   allowed [&#x27;low&#x27;, &#x27;medium&#x27;, &#x27;high&#x27;]</code></pre>
+<p>這就是 constrained decoding 的全部：一台走在 schema 上的狀態機，再加上 sampler 裡的一次 乘法。這個 schema 是平的，所以一個 state 變數加幾個計數器就夠了；要支援巢狀物件就得多一個 state 的堆疊來記住 <code>}</code> 收回去是哪一層，那才是真正的下推自動機，也是 xgrammar、llguidance 這些 grammar backend 編出來的東西。Day 24 蓋的 trie 讓查表變便宜，Day 59 取樣的就是這個 mask 乘上去的那排 logits。</p>
+<h2>結構化答案裡大半的 token 根本不是選擇</h2>
+<pre><code>allowed = m.allowed()
+if len(allowed) == 1:                      # nothing to decide
+    forced += 1
+    tok = allowed[0]
+else:
+    free += 1
+    tok, _ = model.sample(m, m.mask() if constrained else None)
+    if tok not in allowed:
+        violations += 1
+        tok = allowed[0]                   # a parser would stop here
+m.step(tok)</code></pre>
+<pre><code>schema                          token 數   被強制   佔比
+上面那個 schema                     50.9     32.1  63.0%
+同一個，但拿掉自由文字欄位           37.7     26.6  70.5%
+只有 enum 跟 id                     16.7     11.8  70.8%</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2070%20-%20structured%20output%20and%20prefix%20economics/imgs/day70_1.png">
+<p>大括號、引號、冒號、最後一個陣列元素後面的收尾——全部都是文法早就知道的記帳。把這些直接吐 出來、不跑 forward pass，就是每一家推論引擎都在做的 fast-forward／jump-ahead，而這張表說它 值多少：schema 越緊越值錢，有自由文字欄位就比較少，因為散文才是模型真的在選的地方。</p>
+<p>這個「幾 %」要打折看。這份玩具 vocabulary 把 <code>&quot;</code> 跟 <code>:</code> 各算一個 token，真正的 BPE tokenizer（Day 51）會把 <code>&quot;:&quot;</code>、<code>&quot;,&quot;</code> 併成一個 token，算出來的比例會比較低。換個 tokenizer 還站得住的是三個 schema 之間的排序，以及「這個比例很大」這件事。</p>
+<h2>mask 對機率做了什麼</h2>
+<pre><code>full = _softmax(z, temperature)
+masked = _softmax([v if t in legal else -1e9
+                   for v, t in zip(z, m.vocab)], temperature)
+kept = sum(p for t, p in zip(m.vocab, full) if t in legal)</code></pre>
+<pre><code>token        合法    mask 前    mask 後
+medium       是       0.0634     0.4172
+low          是       0.0474     0.3117
+high         是       0.0412     0.2711
+]            否       0.0215          0
+:            否       0.0221          0</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2070%20-%20structured%20output%20and%20prefix%20economics/imgs/day70_0.png">
+<p>mask 把 <strong>85% 的機率質量</strong>移到那三個合法 token 上，而存活者之間的比例完全沒變——跟 Day 59 的 top-p 是同一個動作：歸零、重新正規化、保留剩下的形狀。</p>
+<p>這也是警告。如果模型想講的是 schema 表達不了的東西，mask 不會告訴你——它只會在你允許的選項 裡重新正規化，然後把一組爛選擇裡最好的那個交給你，而且完全沒有訊號告訴你它大部分的意圖被 丟進垃圾桶了。<strong>當你丟掉的質量是大部分的質量時，那是該 retry，不是該取樣。</strong></p>
+<p>85% 這個數字本身是這份玩具的性質——四十四個 token 裡只有三個合法。換個設定會變，不會變的是 沒有任何一個 API 會告訴你被丟掉了多少。</p>
+<h2>正確率會複利，所以這件事不是選配</h2>
+<pre><code>每步選到合法 token 的機率    沒有 mask 的整份正確率    有 mask
+30%                                            0.0        1.0
+50%                                            0.0        1.0
+72%                                            0.0        1.0
+90%                                          0.175        1.0</code></pre>
+<p>最左邊那一欄是玩具模型上的一個旋鈕，不是對真實模型的量測；這張表量的是它複利之後變成什麼。</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2070%20-%20structured%20output%20and%20prefix%20economics/imgs/day70_2.png">
+<p>一個每步有 90% 機率選到合法 token 的模型，產出的文件只有 <strong>17.5% 會 parse</strong>——因為一份文件是 幾十個決定接在一起，而且每一個都要對。有 mask 就是 100%（由構造保證）。這個差別不是「輸出 比較漂亮」，是<strong>一個會跑起來的 tool call 跟一個會丟例外的 tool call</strong>。</p>
+<h2>另一半：agent 每一輪都在為它的前綴付錢</h2>
+<pre><code>def shared_prefix(a, b):
+    n = 0
+    for x, y in zip(a, b):
+        if x == y:
+            n += x[2]
+        else:
+            break
+    return n</code></pre>
+<p>一段 40 輪的 session，1,800 token 的 system prompt、3,400 token 的工具定義、900 token 的 專案檔：</p>
+<pre><code>供應商要重讀的 token        31,460
+從前綴快取拿到的           735,540
+前綴命中率                    95.9%
+帳單（快取以 1/10 計價）   105,014</code></pre>
+<p><strong>這個 agent 送出去的內容有 96% 之前已經送過。</strong> 這不是調校細節，這就是成本模型本身： Day 57 蓋的 radix tree 讓命中成為可能，Day 64 算的是它省下的 prefill。剩下要做的只有一件 事——不要把它弄壞，而弄壞它不需要改內容，只要改<strong>順序</strong>。</p>
+<h2>cache-safe harness：一次破壞一條規則</h2>
+<pre><code>def harness_table(cfg=None, turns=40):
+    &quot;&quot;&quot;The checklist, one broken rule at a time, priced in tokens.&quot;&quot;&quot;
+    cfg = dict(HARNESS, **(cfg or {}))
+    base = run_session(cfg, turns)
+    rows = [{&#x27;harness&#x27;: &#x27;everything in the right order&#x27;, **base}]
+
+    rows.append({&#x27;harness&#x27;: &#x27;the system prompt carries the clock&#x27;,
+                 **run_session(cfg, turns, system_extra=lambda t: t)})
+    rows.append({&#x27;harness&#x27;: &#x27;volatile session block, kept last&#x27;,
+                 **run_session(cfg, turns, volatile_session=True)})
+    rows.append({&#x27;harness&#x27;: &#x27;volatile session block, put first&#x27;,
+                 **run_session(cfg, turns, session_first=True,
+                               volatile_session=True)})
+    ...</code></pre>
+<pre><code>請求是怎麼組起來的                    命中率      帳單
+全部按正確順序                         95.9%   105,014
+system prompt 裡放了時鐘                  0%   767,820
+每輪重寫的 session 區塊，放最後         31.0%   552,890
+同一個區塊，改放到最前面                   0%   767,000
+第 21 輪換工具集                       93.7%   120,368
+一個模型規劃、另一個執行                48.4%   433,190
+整個 MCP 目錄都塞進前綴                96.9%   274,554
+MCP 只註冊 stub、要用再載入            95.8%    99,624</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2070%20-%20structured%20output%20and%20prefix%20economics/imgs/day70_3.png">
+<p>同樣的工作、同樣 40 輪，但只有一部分的列送出去的 byte 真的一樣。換模型那列跟基準線一個 byte 都沒差，唯一變的是這個請求是寄給哪個模型；兩列 session 彼此送的是同一個 160-token 的 區塊，差的只有它放在哪裡。放時鐘那列多了一個時間戳，換工具那列中途把工具區塊換掉，MCP 兩 列則是工具區塊的大小不一樣。六條規則就從這張表掉出來，其中五條有自己的一列：</p>
+<p><strong>位置本身不要錢，貴的是「會變」，而位置決定它炸掉多少。</strong> 把一個<strong>不會變</strong>的區塊移到最 前面，帳單是 105,014——跟放在最後一模一樣。讓同一個區塊每輪都重寫、但留在最後是 552,890； 把這個改動搬到 system prompt 前面就變成 767,000，因為一個區塊一改，它<strong>後面</strong>的全部作廢。 所以：靜態 system prompt 與工具、然後專案檔、然後 session 資料、對話訊息放最後。</p>
+<p><strong>絕對不要改 system prompt 來講新東西。</strong> 放一個時鐘就是 7.3 倍。狀態更新屬於<strong>下一則 使用者訊息</strong>，用一個約好的標籤包起來，它會落在快取的後面而不是前面。</p>
+<p><strong>不要中途換工具集。</strong> 在第 21 輪換一次就多 14.6%——所以 plan mode 的做法是把進／出規劃模式<strong>做成兩個 工具</strong>再用 system message 說現在是哪個模式，而不是換成一組唯讀工具。</p>
+<p><strong>工具目錄要小。</strong> 把整個 MCP 目錄註冊進去是 38,000 token 的前綴、2.6 倍的帳單，而命中率 不但沒掉還<strong>升到 96.9%</strong>——因為快取的 token 是比較便宜不是免費。只註冊名稱與一句簡述、要用再載入，反而 比基準線還省。</p>
+<p><strong>子任務要 fork 已經快取的前綴。</strong> 摘要、skill、sub-agent 都應該從父層的前綴接下去，不要 重開一份新的 system prompt。這是唯一沒有自己一列的規則；下一節就是把同一套算術套在摘要上。</p>
+<p><strong>一個主迴圈固定一個模型。</strong> 兩個模型輪流是 4.1 倍，因為前綴是每個模型各存一份。這一輪的 模擬只留一份快取，所以換回來也會再 miss 一次；真的為每個模型各留一棵樹的供應商可以救回還 沒被淘汰掉的部分，但那是排程問題不是保證。無論如何，便宜的工作交給 sub-agent，不要在同一 段對話裡換成便宜的模型。</p>
+<h2>Day 69 的三種壓縮，把價錢補上</h2>
+<pre><code>第 24 輪壓一次（共 40 輪）           帳單    window   中斷   內容拿得回來嗎
+完全不壓縮                        105,014   31,460      0   拿得回來
+(a) 重寫歷史                       91,028   21,065      1   拿不回來
+(b) 只往後接摘要、什麼都不碰      105,638   31,700      0   拿得回來
+(c) 換成檔案指標                   98,771   24,116      1   拿得回來</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2070%20-%20structured%20output%20and%20prefix%20economics/imgs/day70_4.png">
+<p>這就是 Day 69 只寫了一半的那張表。<strong>壓縮一次很便宜</strong>：重寫歷史只打斷快取一次，帳單反而比 不壓縮低，因為之後每一輪都少帶 10,395 個 token。Day 69 真正貴的是<strong>照時間表一直壓</strong>，那樣 前綴每一輪都在動。</p>
+<p>只往後接摘要、什麼都不碰，快取完美而且什麼都沒省到——你沒辦法靠往後加來縮短前綴。它只在 「window 不是問題」的時候才是對的做法。</p>
+<p>把舊的工具輸出換成檔案指標，跟 (a) 一樣只打斷一次、window 降到 24,116。(b) 的內容也還在， 但 window 一點都沒縮；(a) 縮最多，但也是唯一內容真的消失的。<strong>只有指標這一個選項兩邊都做 到，代價是帳單比 (a) 多 8.5%（98,771 對 91,028）。</strong> 最後那一欄「內容拿得回來嗎」是這個手術 本身的性質，不是量出來的數字：它說的是那些 byte 還存不存在。</p>
+<h2>四個不會報錯的壞法</h2>
+<p><strong>上線一個模型滿足不了的 schema。</strong> mask 只會在你允許的選項裡重新正規化，所以不可能的 schema 回給你的是自信的胡說，不是錯誤。</p>
+<p><strong>用「JSON 有沒有 parse 過」來評斷 constrained decoding。</strong> 它永遠會 parse。該問的是內容有 沒有活過那個約束。</p>
+<p><strong>在錯的位置做一個「很小的」prompt 改動。</strong> 同一個每輪會變的值，放在前綴尾巴是 552,890， 搬到最前面是 767,000，而模型讀到的字一個都沒變。</p>
+<p><strong>只看命中率來衡量快取。</strong> MCP 那一列命中率 97%，帳單還是 2.6 倍——快取的 token 是比較便宜 不是免費。</p>
+<h2>真實世界裡長什麼樣</h2>
+<p>constrained decoding 有 outlines、xgrammar、llguidance、lm-format-enforcer，內建在 vLLM （<code>guided_json</code>）與 SGLang（<code>response_format</code>）裡，也就是各家 API 賣的 structured outputs ／JSON mode 背後的東西。它們都會做的那條快路徑就是第二節：<strong>自動機只剩一個合法 token 時， 直接吐出來、不跑 forward pass</strong>。</p>
+<p>prefix caching 則是 Day 57 在服務端的 radix tree、客戶端的排列紀律，中間夾著 Day 64 的 longest-prefix-match 排程策略。上面那六條規則，就是 Claude Code 團隊公開描述他們「整個 harness 繞著 prompt caching 設計」的那套：靜態 system prompt 與工具在最前、專案記憶其次、 session 資料再其次、訊息最後；狀態更新用下一則訊息裡的標籤而不是改 system prompt；plan mode 做成兩個額外的工具；大型 MCP 目錄用 stub 延後載入；compaction／skill／sub-agent 都 fork 父層已快取的前綴；主迴圈固定一個模型。</p>
+<p>這一天的兩半是同一種紀律：schema 約束<strong>吐出來</strong>的 token，cache-safe harness 約束<strong>送進去</strong> 的 token。兩個都比模型便宜，而且兩個在你去量之前都是隱形的。</p>
+<p>可以直接跑的模組、notebook，還有一頁把上面每一段都動畫化的互動頁面都在 repo 裡： <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2070%20-%20structured%20output%20and%20prefix%20economics">day 70 on GitHub</a></p>
+</body>
+</html>

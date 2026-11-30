@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Structured output and prefix economics: what an agent may emit, and what it must re-send</title>
+<style>
+body   { max-width: 46rem; margin: 3rem auto; padding: 0 1.5rem;
+         font-family: Georgia, 'Times New Roman', serif; font-size: 20px;
+         line-height: 1.7; color: #191919; background: #fff; }
+h1     { font-size: 2.1em; line-height: 1.2; margin: 0 0 .6em; }
+h2     { font-size: 1.5em; line-height: 1.3; margin: 1.8em 0 .4em; }
+h3     { font-size: 1.2em; margin: 1.5em 0 .3em; }
+p      { margin: 0 0 1.2em; }
+a      { color: #191919; }
+img    { max-width: 100%; display: block; margin: 1.6em auto; }
+pre    { background: #f2f2f2; border-radius: 4px; padding: 1em 1.2em;
+         overflow-x: auto; font-size: 15px; line-height: 1.5;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; }
+code   { background: #f2f2f2; padding: .1em .35em; border-radius: 3px;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; font-size: .85em; }
+pre code { background: none; padding: 0; font-size: inherit; }
+blockquote { border-left: 3px solid #191919; margin: 0 0 1.2em; padding-left: 1.2em;
+             font-style: italic; }
+hr     { border: none; border-top: 1px solid #ddd; margin: 2.5em 0; }
+li     { margin: .3em 0; }
+</style>
+</head>
+<body>
+<h1>Structured output and prefix economics: what an agent may emit, and what it must re-send</h1>
+<p>Code: <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2070%20-%20structured%20output%20and%20prefix%20economics">day 70 on GitHub</a></p>
+<p><em>100 Days of Python - day 70</em></p>
+<p>Two numbers from one agent. <strong>63% of the tokens in its JSON replies were never a decision</strong> - only one continuation was legal, so the model was not asked. And <strong>96% of what that agent sends on any given turn has been sent before</strong> - the same system prompt, the same tools, the same history.</p>
+<p>Both are constraints on token <em>shape</em> rather than on the model, both are measurable in an afternoon, and both are invisible until you look.</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2070%20-%20structured%20output%20and%20prefix%20economics/imgs/day70_overview.png">
+<h2>A schema is a machine that answers one question</h2>
+<p>The only thing decoding needs from a JSON schema is: <em>given what has been emitted so far, which tokens are legal next</em>.</p>
+<pre><code>def allowed(self):
+    &quot;&quot;&quot;The set of tokens that can legally come next.&quot;&quot;&quot;
+    s, sch = self.state, self.schema[&#x27;properties&#x27;]
+    if s == &#x27;start&#x27;:
+        return [&#x27;{&#x27;]
+    if s == &#x27;want_key&#x27;:
+        return [&#x27;&quot;&#x27;] if self.keys_left else [&#x27;}&#x27;]
+    if s == &#x27;in_key&#x27;:
+        return list(self.keys_left)
+    if s == &#x27;close_key&#x27;:
+        return [&#x27;&quot;&#x27;]
+    if s == &#x27;colon&#x27;:
+        return [&#x27;:&#x27;]
+    ...
+
+def mask(self):
+    &quot;&quot;&quot;The vector the sampler actually multiplies by - one bit per token.&quot;&quot;&quot;
+    ok = set(self.allowed())
+    return [1 if t in ok else 0 for t in self.vocab]</code></pre>
+<pre><code>state start        allowed [&#x27;{&#x27;]
+state want_key     allowed [&#x27;&quot;&#x27;]
+state in_key       allowed [&#x27;id&#x27;, &#x27;severity&#x27;, &#x27;confidence&#x27;, &#x27;tags&#x27;, &#x27;summary&#x27;]
+state colon        allowed [&#x27;:&#x27;]
+state value        allowed [&#x27;&quot;&#x27;]
+state enum_value   allowed [&#x27;low&#x27;, &#x27;medium&#x27;, &#x27;high&#x27;]</code></pre>
+<p>That is the whole of constrained decoding: a state machine over the schema, and one multiplication in the sampler. This schema is flat, so a single state variable and a few counters are enough; a schema with nested objects needs a stack of states to know what a closing brace returns to, which is the pushdown automaton that real grammar backends compile to. Day 24 built the trie that makes the lookup cheap; Day 59 sampled from exactly the logits this mask is applied to.</p>
+<h2>Most of a structured answer was never a decision</h2>
+<pre><code>allowed = m.allowed()
+if len(allowed) == 1:                      # nothing to decide
+    forced += 1
+    tok = allowed[0]
+else:
+    free += 1
+    tok, _ = model.sample(m, m.mask() if constrained else None)
+    if tok not in allowed:
+        violations += 1
+        tok = allowed[0]                   # a parser would stop here
+m.step(tok)</code></pre>
+<pre><code>schema                                tokens   forced   share
+the schema above                        50.9     32.1   63.0%
+same, without the free-text summary     37.7     26.6   70.5%
+only the enum and the id                16.7     11.8   70.8%</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2070%20-%20structured%20output%20and%20prefix%20economics/imgs/day70_1.png">
+<p>Braces, quotes, colons, the bracket after the last array item: all bookkeeping the grammar already knows. Emitting those without a forward pass is the fast-forward / jump-ahead optimisation every serving engine implements, and the table says what it is worth - more on a tight schema, less when there is a free-text field, because prose is where the model actually chooses.</p>
+<p>Read the level with one eye closed. This toy vocabulary spends a whole token on <code>&quot;</code> and another on <code>:</code>, where a real BPE tokeniser (Day 51) merges <code>&quot;:&quot;</code> and <code>&quot;,&quot;</code> into single tokens and would report a smaller share. What survives the change of tokeniser is the ordering across the three schemas, and the fact that the share is large.</p>
+<h2>What the mask does to the distribution</h2>
+<pre><code>full = _softmax(z, temperature)
+masked = _softmax([v if t in legal else -1e9
+                   for v, t in zip(z, m.vocab)], temperature)
+kept = sum(p for t, p in zip(m.vocab, full) if t in legal)</code></pre>
+<pre><code>token        legal   p before   p after
+medium       yes       0.0634    0.4172
+low          yes       0.0474    0.3117
+high         yes       0.0412    0.2711
+]            no        0.0215         0
+:            no        0.0221         0</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2070%20-%20structured%20output%20and%20prefix%20economics/imgs/day70_0.png">
+<p>The mask moved <strong>85% of the probability mass</strong> onto the three legal tokens, and the ratios between the survivors are unchanged - the same operation top-p performs on Day 59: zero out, renormalise, keep the shape of what is left.</p>
+<p>Which is also the warning. If the model wanted to say something the schema cannot express, the mask does not tell you - it renormalises over the options you allowed and hands back the best of a bad set, with no signal that most of what it wanted went in the bin. <strong>When the mass you are throwing away is most of the mass, that is a retry, not a sample.</strong></p>
+<p>The 85% itself is a property of this toy - three legal tokens out of forty-four. What generalises is that no API tells you how much was dropped.</p>
+<h2>Validity compounds, which is why this is not optional</h2>
+<pre><code>chance the favourite token is legal   valid, unconstrained   valid, constrained
+30%                                                    0.0                  1.0
+50%                                                    0.0                  1.0
+72%                                                    0.0                  1.0
+90%                                                  0.175                  1.0</code></pre>
+<p>That first column is a dial on the toy model rather than a measurement of a real one; what the table measures is what it compounds to.</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2070%20-%20structured%20output%20and%20prefix%20economics/imgs/day70_2.png">
+<p>A model that picks a legal token 90% of the time produces a document that parses <strong>17.5% of the time</strong>, because a document is a few dozen decisions in a row and they all have to be right. With the mask it is 100% by construction. The difference is not nicer output - it is a tool call that runs against one that throws.</p>
+<h2>The other half: an agent pays for its prefix, every turn</h2>
+<pre><code>def shared_prefix(a, b):
+    n = 0
+    for x, y in zip(a, b):
+        if x == y:
+            n += x[2]
+        else:
+            break
+    return n</code></pre>
+<p>A forty-turn session with a 1,800-token system prompt, 3,400 tokens of tool definitions and a 900-token project file:</p>
+<pre><code>tokens the provider reads again      31,460
+tokens served from the prefix       735,540
+prefix hit rate                        95.9%
+billed, cached tokens at a tenth    105,014</code></pre>
+<p><strong>96% of everything this agent sends has been sent before.</strong> That is not a tuning detail, it is the cost model: Day 57 built the radix tree that makes the hit possible and Day 64 priced the prefill it avoids. What is left is not to break it - and breaking it does not take a content change, only an ordering one.</p>
+<h2>The cache-safe harness, one broken rule at a time</h2>
+<pre><code>def harness_table(cfg=None, turns=40):
+    &quot;&quot;&quot;The checklist, one broken rule at a time, priced in tokens.&quot;&quot;&quot;
+    cfg = dict(HARNESS, **(cfg or {}))
+    base = run_session(cfg, turns)
+    rows = [{&#x27;harness&#x27;: &#x27;everything in the right order&#x27;, **base}]
+
+    rows.append({&#x27;harness&#x27;: &#x27;the system prompt carries the clock&#x27;,
+                 **run_session(cfg, turns, system_extra=lambda t: t)})
+    rows.append({&#x27;harness&#x27;: &#x27;volatile session block, kept last&#x27;,
+                 **run_session(cfg, turns, volatile_session=True)})
+    rows.append({&#x27;harness&#x27;: &#x27;volatile session block, put first&#x27;,
+                 **run_session(cfg, turns, session_first=True,
+                               volatile_session=True)})
+    ...</code></pre>
+<pre><code>how the request was assembled              hit rate     billed
+everything in the right order                 95.9%    105,014
+the system prompt carries the clock              0%    767,820
+volatile session block, kept last             31.0%    552,890
+volatile session block, put first                0%    767,000
+tools swapped at turn 21                      93.7%    120,368
+plan on one model, execute on another         48.4%    433,190
+the whole MCP catalogue in the prefix         96.9%    274,554
+MCP stubs, loaded on demand                   95.8%     99,624</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2070%20-%20structured%20output%20and%20prefix%20economics/imgs/day70_3.png">
+<p>Same work, same forty turns, but only some of the rows send the same bytes. The two-model row is byte-identical to the baseline - the only thing that moves is which model the request is addressed to. The two session rows send the same 160-token block as each other and differ only in where it sits. The clock row adds a timestamp, the tool-swap row replaces the tool block halfway through, and the MCP rows change its size. Six rules fall out of that table, five of them with a row of their own:</p>
+<p><strong>Position is free; volatility is what costs, and position sets the blast radius.</strong> Moving a <em>stable</em> block to the front bills 105,014 - to the token the same as leaving it last. Make that same block change every turn and it is 552,890; move the changing block in front of the system prompt and it is 767,000, because a changed block invalidates everything after it. So: static system prompt and tools, then the project file, then session data, then the messages.</p>
+<p><strong>Never edit the system prompt to say something new.</strong> A clock in it costs 7.3x. The update belongs in the next user message, behind a tag the model is told to read, where it lands <em>after</em> the cached part instead of in front of it.</p>
+<p><strong>Do not swap the tool set mid-session.</strong> One swap at turn 21 is 14.6% more - which is why a plan mode is built as two extra tools plus a system message rather than a different, read-only tool set.</p>
+<p><strong>Keep the tool catalogue small.</strong> Registering a whole MCP directory is 38,000 tokens of prefix and 2.6x the bill while the hit rate goes <em>up</em>, to 96.9% - because a cached token is cheaper, not free. Stubs that register a name and a sentence, and load the rest on demand, come in under the baseline.</p>
+<p><strong>Fork the cached prefix for sub-tasks.</strong> Summaries, skills and sub-agents should start from the parent&#x27;s prefix rather than a fresh system prompt. This is the rule without a row of its own; the next section is the same arithmetic applied to a summary.</p>
+<p><strong>One model per loop.</strong> Alternating models is 4.1x, because the prefix is held per model. This run keeps one cache entry, so the switch back misses too; a provider holding a tree per model recovers whatever is still resident, which is a scheduling question rather than a guarantee. Either way, cheap work goes to a sub-agent, not to a cheaper model halfway through the same conversation.</p>
+<h2>Day 69&#x27;s three compactions, with the price filled in</h2>
+<pre><code>one compaction at turn 24 of 40       billed   window   breaks   recoverable
+never compact                        105,014   31,460        0   yes
+(a) rewrite the history               91,028   21,065        1   no
+(b) append a summary, touch nothing  105,638   31,700        0   yes
+(c) offload to files, keep pointers   98,771   24,116        1   yes</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2070%20-%20structured%20output%20and%20prefix%20economics/imgs/day70_4.png">
+<p>This is the table Day 69 left half-finished. <strong>Compacting once is cheap</strong>: rewriting the history breaks the cache a single time and still comes out ahead of never compacting, because every later turn carries 10,395 fewer tokens. What was expensive on Day 69 was doing it <em>on a schedule</em>, where the prefix moves every single turn.</p>
+<p>Appending a summary and touching nothing keeps the cache perfect and saves nothing - you cannot shrink a prefix by adding to the end. It is the right move only when the window is not the problem.</p>
+<p>Swapping the old tool output for pointers to files costs one break like (a) and lands at 24,116 tokens. Appending keeps the content too but shrinks nothing; rewriting shrinks the most and is the only one where the bytes are gone. <strong>Pointers are the one option that does both, for 8.5% more than rewriting (98,771 against 91,028).</strong> The <code>recoverable</code> column is a property of the surgery rather than a measurement: it says whether the bytes still exist anywhere.</p>
+<h2>Four ways this goes wrong quietly</h2>
+<p><strong>Shipping a schema the model cannot satisfy.</strong> The mask renormalises over whatever you allowed, so an impossible schema returns confident nonsense instead of an error.</p>
+<p><strong>Judging constrained decoding by whether the JSON parses.</strong> It always parses. The question is whether the content survived the constraint.</p>
+<p><strong>A &quot;small&quot; prompt change in the wrong place.</strong> The same per-turn value costs 552,890 at the end of the prefix and 767,000 in front of it, without changing a single word the model reads.</p>
+<p><strong>Measuring the cache by hit rate alone.</strong> The MCP row keeps a 97% hit rate and still bills 2.6x, because a cached token is cheaper, not free.</p>
+<h2>Where this lives outside a toy</h2>
+<p>For constrained decoding: outlines, xgrammar, llguidance and lm-format-enforcer, built into vLLM (<code>guided_json</code>) and SGLang (<code>response_format</code>) and sitting behind the provider APIs sold as structured outputs or JSON mode. The fast path they all implement is the second section: when the automaton leaves one legal token, emit it without a forward pass.</p>
+<p>For prefix caching: Day 57&#x27;s radix tree on the serving side, an ordering discipline on the client side, and Day 64&#x27;s longest-prefix-match scheduling policy in between. The six rules above are how the Claude Code team describe building around prompt caching - static system prompt and tools first, project memory next, session data after that, messages last; updates as tagged reminders in the next message rather than edits to the system prompt; plan mode as two extra tools; large MCP catalogues as stubs loaded on demand; compaction, skills and sub-agents forking the parent&#x27;s cached prefix; and the main loop staying on one model.</p>
+<p>The two halves of this day are the same discipline. A schema is a constraint on the tokens coming <strong>out</strong>; a cache-safe harness is a constraint on the tokens going <strong>in</strong>. Both are cheaper than the model, and both are invisible until you measure them.</p>
+<p>The runnable module, the notebook and an interactive page that animates all of this are in the repo: <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2070%20-%20structured%20output%20and%20prefix%20economics">day 70 on GitHub</a></p>
+</body>
+</html>
