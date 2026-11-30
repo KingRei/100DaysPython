@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>Day 69 — Context engineering：寫下來、選出來、壓縮、隔離</title>
+<style>
+body   { max-width: 46rem; margin: 3rem auto; padding: 0 1.5rem;
+         font-family: Georgia, 'Times New Roman', serif; font-size: 20px;
+         line-height: 1.7; color: #191919; background: #fff; }
+h1     { font-size: 2.1em; line-height: 1.2; margin: 0 0 .6em; }
+h2     { font-size: 1.5em; line-height: 1.3; margin: 1.8em 0 .4em; }
+h3     { font-size: 1.2em; margin: 1.5em 0 .3em; }
+p      { margin: 0 0 1.2em; }
+a      { color: #191919; }
+img    { max-width: 100%; display: block; margin: 1.6em auto; }
+pre    { background: #f2f2f2; border-radius: 4px; padding: 1em 1.2em;
+         overflow-x: auto; font-size: 15px; line-height: 1.5;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; }
+code   { background: #f2f2f2; padding: .1em .35em; border-radius: 3px;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; font-size: .85em; }
+pre code { background: none; padding: 0; font-size: inherit; }
+blockquote { border-left: 3px solid #191919; margin: 0 0 1.2em; padding-left: 1.2em;
+             font-style: italic; }
+hr     { border: none; border-top: 1px solid #ddd; margin: 2.5em 0; }
+li     { margin: .3em 0; }
+</style>
+</head>
+<body>
+<h1>Day 69 — Context engineering：寫下來、選出來、壓縮、隔離</h1>
+<p>程式碼：<a href="https://github.com/KingRei/100DaysPython/tree/master/day%2069%20-%20context%20engineering">day 69 on GitHub</a></p>
+<p><em>100 Days of Python - day 69</em></p>
+<p>一段 agent 跑到第六十輪，context window 裡有 57,180 個 token，其中 <strong>68% 是沒有人會再看 第二次的工具輸出</strong>。大家吵了半天的 system prompt 佔 2.4%。</p>
+<p>這個比例就是這一天的全部。長時間跑的 agent 不是因為模型爛才失敗，是因為 window 會被「它 自己做過的事的逐字稿」塞滿、真正重要的那一行被摘要掉、而每壓縮一次又把前綴快取一起丟掉。</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2069%20-%20context%20engineering/imgs/day69_overview.png">
+<p>能做的事有四件，而這篇把它們分開量：<strong>壓縮</strong>只是舊掉的東西、<strong>寫下來</strong>必須活下去的東西、 <strong>選出來</strong>這一輪真的要用的東西、<strong>隔離</strong>父層本來就不需要看到的東西。</p>
+<h2>window 裡裝的是什麼</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2069%20-%20context%20engineering/imgs/day69_1.png">
+<pre><code>部分                 tokens    佔比
+tool_result          38,913   68.1%
+user                  5,693   10.0%
+assistant             5,495    9.6%
+tool_call             3,079    5.4%
+工具定義              2,600    4.5%
+system prompt         1,400    2.4%</code></pre>
+<p>那個常被引用的觸發點也是同一個算術：200,000 的 window 扣掉保留給回覆與接下來幾個工具呼叫 的 13,000，壓縮必須在 <strong>187,000</strong> 就觸發——不是等 window 滿，而是<strong>滿之前 13,000 個 token</strong>。</p>
+<h2>壓縮是一條管線，而順序就是整個設計</h2>
+<pre><code>def run_pipeline(items, turn, budget, layers=LAYERS, **kw):
+    &quot;&quot;&quot;Cheapest first, and stop as soon as it fits.&quot;&quot;&quot;
+    rows, cur = [], list(items)
+    for name, fn in layers:
+        before = total_tokens(cur)
+        if before &lt;= budget:
+            rows.append({&#x27;layer&#x27;: name, &#x27;ran&#x27;: False, &#x27;before&#x27;: before,
+                         &#x27;after&#x27;: before, &#x27;saved&#x27;: 0})
+            continue
+        cur, saved = fn(cur, turn, **kw)
+        rows.append({&#x27;layer&#x27;: name, &#x27;ran&#x27;: True, &#x27;before&#x27;: before,
+                     &#x27;after&#x27;: total_tokens(cur), &#x27;saved&#x27;: saved})
+    return cur, rows</code></pre>
+<pre><code>層                        有跑嗎    before    after    省下
+trim tool output          有        57,180   45,987   11,193
+time-depth snip           有        45,987   32,074   13,913
+micro-compact             no-op     32,074   32,074        0
+context collapse          no-op     32,074   32,074        0
+semantic auto-compact     no-op     32,074   32,074        0</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2069%20-%20context%20engineering/imgs/day69_0.png">
+<p>兩層跑了、三層沒跑。這不是運氣，是排序：<strong>層按「多貴」排，一旦 context 塞得下，下面每一層 都是你沒打的模型呼叫、沒丟掉的快取。</strong> 跑掉的那兩層都不呼叫模型、也不問任何人什麼重要—— 一個把工具輸出截到上限，一個把更舊的工具輸出砍更兇。只有最後一層會摘要，也只有最後一層會 弄丟沒人會發現的東西。<strong>讓摘要誠實最便宜的方法，是讓它根本不必跑。</strong></p>
+<p>第三層值得單獨一句，因為它是最常被跳過的那個：<strong>micro-compact 不是摘要，是碎片整理</strong>—— 它就地清掉舊工具輸出的內容、不打 API。在這個模組裡，任何就地修改一樣會讓被改到的那一項 之後的快取失效；真實 harness 多的是一條明確的 cache-edit 路徑，讓供應商可以保住其餘的部分。 接下來就是帳單。</p>
+<h2>沒人放在投影片上的那筆帳</h2>
+<pre><code>def prefill_cost(prev_items, items, cached=True):
+    &quot;&quot;&quot;A provider caches a *prefix*: the longest run of items identical to
+    last time, from the beginning.&quot;&quot;&quot;
+    if not cached:
+        return total_tokens(items)
+    shared = 0
+    for a, b in zip(prev_items, items):
+        if a[&#x27;kind&#x27;] == b[&#x27;kind&#x27;] and a[&#x27;tokens&#x27;] == b[&#x27;tokens&#x27;] and a[&#x27;text&#x27;] == b[&#x27;text&#x27;]:
+            shared += a[&#x27;tokens&#x27;]
+        else:
+            break
+    return total_tokens(items) - shared</code></pre>
+<pre><code>做法                            prefill    window 最高點    最後
+一直 append、從不壓縮            57,180          57,180   57,180
+每輪都重寫前綴                  171,201          39,997   32,074
+只在超預算時壓一次再 append     112,214          39,997   35,561</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2069%20-%20context%20engineering/imgs/day69_3.png">
+<p>一直 append 不壓縮，每個 token 只被 prefill 一次，因為快取的前綴蓋住了它前面的全部。代價 是最高點：最後 window 裡有 57,180 個 token。</p>
+<p>壓縮把 window 壓在 39,997，<strong>而 prefill 變成三倍</strong>，因為動到 context 前面就讓後面的快取 全部作廢。省 token 跟保住快取，是同一個取捨的兩面——Day 57 蓋的就是那個快取，Day 64 算的 就是這筆 prefill，而帳單在這裡到。</p>
+<p>中間那一列是實務上的答案：<strong>只有真的超出預算時才壓一次，然後回去 append</strong>。一樣的最高點、 少 34% 的 prefill，代價只是一行記帳。<strong>不要照時間表重寫前綴。</strong></p>
+<h2>摘要到底弄丟了什麼</h2>
+<p>語料裡種了 24 個事實——一個決定、一個路徑、某人順口講的一個數字——而每一個之後都會再用到。 所以「這個有沒有活過壓縮」是一個有答案的問題，而不是品味問題。</p>
+<pre><code>輪次    tokens    事實還在    有告訴它哪幾行是規則
+   1     8,254       58.3%                  100%
+   2     4,340       41.7%                  100%
+   3     4,060       33.3%                  100%
+   4     4,060       16.7%                  100%
+   5     4,060        8.3%                  100%</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2069%20-%20context%20engineering/imgs/day69_2.png">
+<p>一般的「幫我摘要前面的對話」一輪之後留下 58%，五輪之後剩 8%。<strong>沒有任何錯誤</strong>，摘要讀起來 還很漂亮——它只是不再包含客戶同意的那個 timeout。</p>
+<p>右邊那一欄只改了一件事：告訴摘要器哪幾行是決定、規則、數字，那些不是拿來壓的散文。 <strong>type-aware 不是更好的模型，是一個 schema。</strong></p>
+<p>不過要把這張表的性質講清楚：這裡的摘要器是一個「每個事實每輪有固定存活機率」的擲硬幣， 而 type-aware 那一欄的 100% 是<strong>由構造保證的</strong>。被量到的不是那個水準，是<strong>形狀</strong>——損失會 複利，因為第二輪摘要的是第一輪的摘要——而從它推出來的是「要有 schema」這個主張，不是某個 百分比。</p>
+<h2>不如寫下來</h2>
+<pre><code>def extract(self, items):
+    &quot;&quot;&quot;pull a durable fact out of the conversation&quot;&quot;&quot;
+
+def consolidate(self, facts):
+    &quot;&quot;&quot;merge what is really the same fact, and leave a pointer behind&quot;&quot;&quot;
+    for name, f in merged.items():          # where did the old file go
+        for fid in f[&#x27;ids&#x27;]:
+            self.pointers[&#x27;fact-%02d&#x27; % fid] = name
+
+def read(self, fact_id):
+    &quot;&quot;&quot;only when a turn actually needs it - and follow the pointer if the
+    file it used to live in was merged into another one&quot;&quot;&quot;
+    name = self.pointers.get(&#x27;fact-%02d&#x27; % fact_id)</code></pre>
+<pre><code>做法                         context    答得出來    讀檔次數
+整段逐字稿都留著              57,180        100%          0
+壓縮完就算了                  11,488       45.8%          0
+寫成檔案、context 只留索引    11,548        100%         24</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2069%20-%20context%20engineering/imgs/day69_4.png">
+<p>最後一列帶的 context 跟壓縮幾乎一樣多，卻什麼都答得出來，因為沒有東西被弄丟——它只是<strong>被 搬走了</strong>。extraction 把逐字稿變成 24 個小檔，<strong>consolidation 把它們併成 5 個、並留下 24 個指標</strong>， 索引才不會無限長大。索引在 context 裡只佔 60 個 token，讀回一個檔約 156 個——而且只有真的 需要時才付。</p>
+<p>這就是 MEMORY.md 模式一句話：索引在 context、內容在磁碟、搬走的地方留一個指標，後面的 turn 才分得出「我們沒知道過」跟「我們把它搬走了」。這也是 Day 68 換了件衣服——決定要讀哪幾個檔 就是一個檢索問題，而「看標頭挑五個來讀」正是那天的 agentic search 迴圈。</p>
+<h2>隔離</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2069%20-%20context%20engineering/imgs/day69_5.png">
+<p>一個有 20 次工具呼叫的子任務，直接做會在父層 context 裡<strong>永久</strong>留下 <strong>11,501 個 token</strong>； 交給 sub-agent 做、只回一份你指定大小的摘要，是 <strong>180 個</strong>。64 倍，而且父層從頭到尾沒看到 任何一筆工具輸出。</p>
+<p>這是這一頁上唯一一個「從父層的角度沒有任何損失」的手法——因為父層本來就沒有過那些東西。 代價是子 agent 做到一半沒辦法回頭問父層；風險是摘要漏掉父層真正需要的那一句，也就是上一節 的風險裝在小一點的盒子裡。</p>
+<h2>更大的 window 只是換一種壞法</h2>
+<pre><code>window      針佔    會跟它競爭的段落    挑中它的機率
+  8,000     0.5%                  32           0.030
+ 32,000   0.125%                 128           0.008
+128,000   0.031%                 512           0.002
+512,000   0.008%               2,048          0.0005</code></pre>
+<p>這張表是<strong>算術不是實驗</strong>：它假設「看起來相關的東西」密度固定，而那正是一段長 agent 逐字稿 的樣子。重點在形狀：window 變大，那根針不會被截掉，它是<strong>被稀釋</strong>，而失敗的樣子從「被切掉 了」變成「它就在裡面，但模型用錯了那一個」。<strong>截斷很大聲，稀釋不會。</strong></p>
+<h2>記憶是攻擊面，而整併會把它集中</h2>
+<pre><code>                      檔案數    每個檔裝幾個事實
+整併之前                  24                 1.0
+整併之後                   5        4.8（最多 5）</code></pre>
+<p>整併是對的事，而它把爆炸半徑乘以 4.8。藏在 <code>rule.md</code> 裡的一行字，現在每一個需要那五個事實 中任何一個的 turn 都會讀到——這段 session 裡是 5 個 turn、8%。而記憶檔不是模型會抱著懷疑去 讀的文件，<strong>它是模型當成自己筆記的 context</strong>。能寫記憶的人，就能操縱之後每一個讀到它的 turn；解法不是更聰明，是<strong>來源</strong>：這行字是誰寫的，他有沒有資格那樣說。</p>
+<h2>四個不會報錯的壞法</h2>
+<p><strong>用「省了多少 token」來衡量壓縮。</strong> token 數是唯一一個永遠在變好的數字。真正重要的那個 掉到 8.3%，而 context 每一輪看起來都更健康。</p>
+<p><strong>照時間表壓縮。</strong> 171,201 的 prefill 對上「只在超預算時才壓」的 112,214。一樣的 window， 多花 53%。</p>
+<p><strong>驅逐但不留指標。</strong> 後面的 turn 分不出「我們沒知道過」跟「那被搬到檔案裡了」，而只有後者 救得回來。</p>
+<p><strong>把記憶檔當成資料。</strong> 它是被當成 agent 自己的筆記讀進去的。</p>
+<h2>真實的 harness 長什麼樣</h2>
+<p>Claude Code 在<strong>每一次</strong>呼叫模型之前都會跑一遍那條管線：工具輸出裁切、時間深度 snip、 micro-compact、context collapse、語意 auto-compact，照這個順序；auto-compact 只在接近 window 尾端時才觸發，而且會保留一塊給回覆與接下來幾個工具呼叫。早一層成功就讓後面幾層變成 no-op，這也是為什麼<strong>大部分的 turn 根本不會摘要任何東西</strong>。</p>
+<p>micro-compact 是有意思的那個：不打 API，就地清掉舊的工具輸出，而且刻意不去擾動已經被快取的 前綴；超過大約一小時之後前綴快取本來就過期了，同樣的操作就可以粗魯地做。</p>
+<p>sub-agent 就是隔離那一節：子 agent 的整段逐字稿留在子 agent，只有摘要回到父層；背景 agent 還更進一步，只摘「上次之後的新東西」。記憶就是寫下來那一節：檔案在磁碟、索引在 context、 模型自己挑幾個來讀——不是向量資料庫。</p>
+<p>四件事底下是同一句話：<strong>context window 是工作集，不是 log。</strong></p>
+<p>可以直接跑的模組、notebook，還有一頁把上面每一段都動畫化的互動頁面都在 repo 裡： <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2069%20-%20context%20engineering">day 69 on GitHub</a></p>
+</body>
+</html>

@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>Day 67 — IVF 與 Product Quantization：兩個分開的決定，以及讓它變成資料庫的那一半</title>
+<style>
+body   { max-width: 46rem; margin: 3rem auto; padding: 0 1.5rem;
+         font-family: Georgia, 'Times New Roman', serif; font-size: 20px;
+         line-height: 1.7; color: #191919; background: #fff; }
+h1     { font-size: 2.1em; line-height: 1.2; margin: 0 0 .6em; }
+h2     { font-size: 1.5em; line-height: 1.3; margin: 1.8em 0 .4em; }
+h3     { font-size: 1.2em; margin: 1.5em 0 .3em; }
+p      { margin: 0 0 1.2em; }
+a      { color: #191919; }
+img    { max-width: 100%; display: block; margin: 1.6em auto; }
+pre    { background: #f2f2f2; border-radius: 4px; padding: 1em 1.2em;
+         overflow-x: auto; font-size: 15px; line-height: 1.5;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; }
+code   { background: #f2f2f2; padding: .1em .35em; border-radius: 3px;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; font-size: .85em; }
+pre code { background: none; padding: 0; font-size: inherit; }
+blockquote { border-left: 3px solid #191919; margin: 0 0 1.2em; padding-left: 1.2em;
+             font-style: italic; }
+hr     { border: none; border-top: 1px solid #ddd; margin: 2.5em 0; }
+li     { margin: .3em 0; }
+</style>
+</head>
+<body>
+<h1>Day 67 — IVF 與 Product Quantization：兩個分開的決定，以及讓它變成資料庫的那一半</h1>
+<p>程式碼：<a href="https://github.com/KingRei/100DaysPython/tree/master/day%2067%20-%20ivf%20and%20product%20quantization">day 67 on GitHub</a></p>
+<p><em>100 Days of Python - day 67</em></p>
+<p>五萬個向量、64 維、兩百個查詢。暴力搜尋讀完全部五萬個，答案照定義一定對。倒排檔案只讀 <strong>3,071</strong> 個，拿到其中 0.948。再把每個向量從 256 個位元組壓成 <strong>8 個</strong>，索引只剩十四分之一 的記憶體——但 recall 掉到 0.403，而唯一救得回來的東西，是最後那一百次精確內積。</p>
+<p>這是<strong>兩個完全分開的決定</strong>，而這篇文章的前半就是在講不要把它們搞混：<strong>要看哪裡</strong>，以及 <strong>每個向量要留多少</strong>。</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2067%20-%20ivf%20and%20product%20quantization/imgs/day67_0.png">
+<p><a href="https://medium.com/100-days-of-python">Day 66</a> 蓋的是另一個家族——一張鄰近圖，用走的走到 答案。這個家族則是把空間切開。</p>
+<h2>要看哪裡</h2>
+<p>對語料跑 k-means 得到 <code>nlist</code> 個格心，每個向量歸給最近的那一個，而索引本身就是這個：每個 格子一張 id 清單。</p>
+<pre><code>def add(self, points):
+    self.assign = self._nearest_cell(points)      # one cell per vector
+    order = np.argsort(self.assign, kind=&#x27;stable&#x27;)
+    starts = np.searchsorted(self.assign[order], np.arange(self.nlist + 1))
+    self.lists = [order[starts[j]:starts[j + 1]] for j in range(self.nlist)]
+
+def probe_order(self, q):
+    &quot;&quot;&quot;Which cells to look in, nearest centroid first.&quot;&quot;&quot;
+    d = -2 * q @ self.centroids.T + (self.centroids ** 2).sum(1)
+    return np.argsort(d)</code></pre>
+<p>查詢時把格心排序，只打開最近的 <code>nprobe</code> 個。這是查詢期唯一的旋鈕，而它的行為跟圖索引的 <code>ef</code> 一模一樣：</p>
+<pre><code>nprobe   掃過      佔語料     recall@10
+     1      207      0.41%        0.674
+     2      390      0.78%        0.769
+     4      766      1.53%        0.849
+     8    1,531      3.06%        0.899
+    16    3,071      6.14%        0.948
+    32    6,206     12.41%        0.980</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2067%20-%20ivf%20and%20product%20quantization/imgs/day67_1.png">
+<p>有一個細節沒有任何教學會寫：256 個格子平均每個裝 195 個向量，但最大的裝 355、最小的裝 68。 <strong>nprobe 是固定的「格子數」，不是固定的工作量</strong>，而這個 1.8 倍的失衡還算好的——文章後面 它會更糟。</p>
+<h2>每個向量要留多少</h2>
+<p>Product quantization 把向量切成 <code>m</code> 段，然後對<strong>每一段各自</strong>跑一次 k-means。八段、每段八維、 每段 256 個中心，於是一個 64 維的向量變成八個位元組：每段一個「第幾號中心」。</p>
+<pre><code>def train(self, x, iters=10, sample=20_000):
+    self.dsub = d // self.m                  # 64 dims -&gt; 8 slices of 8
+    for j in range(self.m):
+        sub = x[:, j * self.dsub:(j + 1) * self.dsub]
+        self.codebooks[j], _ = kmeans(sub, self.ksub, iters=iters,
+                                      seed=self.seed + j)
+
+# and in IVFPQ.build, what gets encoded is not the vector but the residual:
+base = self._rot(points)
+base = base - self._rot(self.ivf.centroids)[self.ivf.assign]</code></pre>
+<p>最後那一行才是值得盯著看的地方。被編碼的不是向量，是<strong>殘差</strong>——向量減掉它的格心。資料已經 先被置中了，所以同一組碼本在每個格子裡都夠用，同樣八個位元組要描述的範圍更小：</p>
+<pre><code>                     重建誤差     recall@10
+直接編碼向量           0.5492         0.330
+編碼殘差               0.4516         0.403</code></pre>
+<p>查詢的時候<strong>什麼都不會被解壓縮</strong>。查詢先算一張表：自己的每一段到該段碼本每個中心的距離； 之後清單裡的每個向量就只是八次查表：</p>
+<pre><code>def adc_table(self, q):
+    &quot;&quot;&quot;One (m x ksub) table per query: the distance from each piece of the
+    query to each entry of that piece&#x27;s codebook.  After this the scan is
+    m table lookups per vector - no vector arithmetic at all.&quot;&quot;&quot;
+    for j in range(self.m):
+        qs = q[j * self.dsub:(j + 1) * self.dsub]
+        t[j] = ((self.codebooks[j] - qs) ** 2).sum(1)
+    return t
+
+table = self.pq.adc_table(qc)
+codes = self.codes[ids]
+for j in range(self.pq.m):
+    d += table[j][codes[:, j]]            # one table lookup per piece</code></pre>
+<h2>讓我意外的那個數字</h2>
+<p>同樣的格子、同樣的 nprobe 範圍，IVF-Flat 跟 IVF-PQ 擺在一起：</p>
+<pre><code>nprobe    IVF-Flat   IVF-PQ（8 bytes）
+     4       0.849               0.397
+    16       0.948               0.403
+    32       0.980               0.401</code></pre>
+<p>八倍的工作量，為壓縮過的索引買到 <strong>0.004</strong> 的 recall。這件事值得講白，因為 recall 不好看時 最常見的反應就是把 nprobe 調大：<strong>量化誤差一旦主導，多開格子只是找到更多被排錯的候選</strong>。</p>
+<p>真正會動的旋鈕是候選名單：</p>
+<pre><code>if rescore:
+    short = ids[np.argsort(dists)[:rescore]]   # the PQ shortlist
+    exact = points[short] @ q                  # the raw vectors, once
+    return short[np.argsort(-exact)[:k]]</code></pre>
+<pre><code>重排前幾名   recall@10
+         0       0.403
+        20       0.573
+        50       0.785
+       100       0.891
+       200       0.931</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2067%20-%20ivf%20and%20product%20quantization/imgs/day67_2.png">
+<p>一百次精確內積——語料的 0.2%——把 recall 從 0.403 拉到 0.891。這是 Day 65 那條規則換了件 衣服：用便宜的表示法搜尋，用貴的表示法決定。它同時也<strong>安靜地拆掉了省記憶體的那套說法</strong>， 因為原始向量必須還在某個地方：放記憶體等於壓縮白做，放 SSD 就是每個查詢結尾幾百次隨機讀。 這個張力正是 DiskANN 那類磁碟常駐索引整個設計的出發點。</p>
+<h2>一個向量值幾個位元組</h2>
+<pre><code>碼            位元組   相對 float32   recall@10（nprobe 16）
+m = 4              4          64 倍              0.275
+m = 8              8          32 倍              0.403
+m = 16            16          16 倍              0.624
+m = 32            32           8 倍              0.836</code></pre>
+<p>Scalar quantization 要擺在旁邊比，但得用同一種方式量才算數。下面三種都是<strong>完全不用索引</strong> （每個向量、每個查詢都算）：</p>
+<pre><code>表示法                              位元組   recall@10（窮舉）
+float32                                256              1.000
+int8，整個語料一個 scale（SQ）          64              0.972
+PQ，8 個碼本                             8              0.311</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2067%20-%20ivf%20and%20product%20quantization/imgs/day67_3.png">
+<p>第二張表是 Day 65 的 scalar quantization，把它放進來是因為這樣才看得出 PQ 到底在幹嘛： SQ <strong>保留每一個維度</strong>只是四捨五入，四分之一的記憶體、排名幾乎沒動；PQ 把維度整個丟掉、 換成每段一個碼本索引——再小八倍，而 recall 就是從那裡掉下去的。兩者不是競爭關係： <strong>記憶體只是煩人的時候用 SQ，記憶體是硬限制的時候才用 PQ</strong>。</p>
+<p>還有一個幾乎免費的小勝利。PQ 給每一段一樣多的位元，但這份語料（跟任何真實的 embedding 一樣） 的變異數不是平均分布的——最胖的那段佔 32.8%，最瘦的只有 6.3%。先把空間轉一下就攤平了：</p>
+<pre><code>旋轉方式                  最胖     最瘦    recall@10
+不轉（軸對齊）           32.8%    6.3%        0.403
+隨機旋轉                 13.5%   11.4%        0.429
+PCA ＋平均分配維度       13.7%   12.1%        0.432</code></pre>
+<p>這就是 OPQ，一張表講完，代價是每個查詢多一次矩陣乘。注意<strong>隨機</strong>旋轉就拿走了大部分好處， 也注意這是量出來的不是定律：維度本來就平衡的語料上它什麼都不會給你。</p>
+<h2>現在講真正重要的那一半</h2>
+<p>上面全部加起來只是一個索引。一個向量資料庫＝索引＋三個問題的答案，而第一個問題是 <code>WHERE</code> 條件。</p>
+<pre><code># post-filter: search, then drop what the WHERE clause forbids
+got = ivf.search(q, k, nprobe=nprobe)
+kept = [i for i in got if allowed[i]]          # may be shorter than k
+
+# pre-filter: restrict the scan inside the cells it opens anyway
+ids = self.candidates(q, nprobe)
+ids = ids[allowed[ids]]                        # the bitmap
+
+# or just do it exactly - it is only s * N dot products
+ids = np.flatnonzero(allowed)
+scan = [ids[np.argsort(-(points[ids] @ q))[:k]] for q in queries]</code></pre>
+<pre><code>允許    做法                       掃過      回不滿 k   recall@10
+  1%    post-filter                3,071        100%       0.013
+  1%    超取 100 倍再過濾          3,071         48%       0.503
+  1%    pre-filter（bitmap）          31          0%       0.503
+  1%    直接精確掃允許的那些         509          0%       1.000
+ 10%    pre-filter（bitmap）         312          0%       0.804
+ 10%    直接精確掃允許的那些       5,080          0%       1.000
+ 50%    pre-filter（bitmap）       1,540          0%       0.919
+ 50%    直接精確掃允許的那些      25,086          0%       1.000</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2067%20-%20ivf%20and%20product%20quantization/imgs/day67_4.png">
+<p>1% 那一塊要慢慢看。post-filter 只拿到查詢真正想要的 1.3%，而且<strong>每一個查詢都回不滿十筆</strong> ——安靜地，因為沒有錯誤可以丟。然後看最後一列：直接把允許的 509 個精確掃完，不但正確，讀的 向量數還比索引本來要讀的少。<strong>在某個選擇率以下，對索引最正確的處置就是不要用它。</strong> 到了 50%，順序整個反過來。那個交叉點正是查詢規劃器需要知道的數字，而幾乎沒有一個向量資料庫 會告訴你它在哪裡。</p>
+<p>而且隨機分布的過濾條件還算好的。當允許的列只佔 2%、卻<strong>擠在少數幾個群集裡</strong>——一個客戶、 一種語言、一個月份——在打開的格子裡做 pre-filter 的 recall 只有 0.212，而且 6% 的查詢直接 回空的，因為查詢想打開的格子，跟過濾條件允許的格子，不是同一批格子。</p>
+<h2>索引建好之後，資料還會動</h2>
+<p>刪除是簡單的那個，而且這正是這個家族贏過圖的地方：</p>
+<pre><code>刪掉 10%                          掃過     recall@10
+什麼都沒做（刪掉的還會回傳）      3,071        0.868
+墓碑，查詢時濾掉                  2,764        0.943
+在倖存者上重建                    2,727        0.943</code></pre>
+<p>倒排表裡的墓碑就只是一列被跳過；在鄰近圖裡那個死掉的點還是每次走路都要付的踏腳石。那麼 重建到底買了什麼？買這個：</p>
+<pre><code>merged = np.vstack([points, extra[&#x27;points&#x27;]])
+grown = IVF(nlist=nlist, seed=0)
+grown.centroids = base.centroids               # no retraining
+grown.add(merged)</code></pre>
+<pre><code>                        整份重訓練     沿用舊格心
+最大的 list                    591            697
+失衡（max / mean）            2.42           2.85
+新區域上的 recall             0.988          0.743
+掃過的向量                    4,124          4,485</code></pre>
+<p>（左欄是把全部 62,500 個向量重新訓練過的索引，所以兩欄描述的是同一份資料。）</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2067%20-%20ivf%20and%20product%20quantization/imgs/day67_5.png">
+<p>一萬兩千五百個新向量，來自格心沒看過的群集。它們不會乖乖攤平到舊的格子裡，而是全部擠進 當時最近的那幾個，於是落在那裡的查詢<strong>掃更多卻找到更少</strong>。沒有錯誤、沒有 log。格心是 「你訓練那天的資料」的模型——而這就是向量資料庫口中的 compaction 或「index rebuild」在講 的事情。</p>
+<p>同樣的脆弱在建置階段就有。下面是同一份資料、同一個 nprobe 的三個索引，差別只在 k-means 當初看過幾個點：</p>
+<pre><code>訓練樣本     每個格心看過   失衡     recall@10
+   1,000              3.9    5.98        0.793
+   5,000             19.5    2.57        0.836
+  50,000            195.3    1.38        0.940</code></pre>
+<p>FAISS 會為了這個比例印一行警告。那是少數值得讀的警告。</p>
+<h2>兩個不會告訴你的壞法</h2>
+<p><strong>拿沒壓縮的索引當答案來打分。</strong> IVF-PQ 對暴力搜尋是 0.403，對 IVF-Flat 是 0.414——而 IVF-Flat 自己也只有 0.948。兩個近似疊在一起，而第二個除非你留了精確的對照組，否則看不見。</p>
+<p><strong>碼本是用「長度」也一起訓練出來的。</strong> 把四分之一的語料乘以 3，recall 從 0.403 掉到 0.254——但那群被放大的向量<strong>一個都沒有出現在結果裡</strong>。所以傷害不是「長的贏了」：k-means 最小化平方誤差，於是長向量把碼本整個搶走，剩下所有人都被描述得很糟。Day 65 是這個 bug 的 鏡像：用內積時，長向量贏的是排名。同一個沒正規化，兩種症狀。</p>
+<h2>同樣三個數字，五種產品</h2>
+<pre><code># FAISS
+index = faiss.index_factory(d, &quot;IVF256,PQ8&quot;);  index.nprobe = 16
+faiss.IndexRefineFlat(index)                      # the rescore above
+
+# Milvus
+index_params = {&quot;index_type&quot;: &quot;IVF_PQ&quot;, &quot;params&quot;: {&quot;nlist&quot;: 256, &quot;m&quot;: 8, &quot;nbits&quot;: 8}}
+search_params = {&quot;params&quot;: {&quot;nprobe&quot;: 16}}
+client.search(..., filter=&#x27;tenant == &quot;acme&quot;&#x27;)
+
+# pgvector
+CREATE INDEX ON docs USING ivfflat (v vector_cosine_ops) WITH (lists = 256);
+SET ivfflat.probes = 16;        -- and ANALYZE, or the planner may ignore it
+
+# Qdrant
+quantization_config = {&quot;product&quot;: {&quot;compression&quot;: &quot;x16&quot;}}
+search_params = {&quot;quantization&quot;: {&quot;rescore&quot;: True, &quot;oversampling&quot;: 2.0}}
+
+# Chroma / Pinecone
+collection.query(query_embeddings=..., n_results=10, where={&quot;tenant&quot;: &quot;acme&quot;})
+index.query(vector=..., top_k=10, filter={&quot;tenant&quot;: &quot;acme&quot;}, namespace=&quot;acme&quot;)</code></pre>
+<p>每一套都是 <code>nlist</code>、<code>nprobe</code>、還有一個向量值幾個位元組——外加一個要不要 rescore 的決定， 而 Qdrant 是少數老實把它放進 API 的。如果要選：嵌入式又小就 Chroma；要自架、要分片就 Milvus 或 Qdrant；要託管就 Pinecone；本來就有 Postgres 的先用 pgvector。它們的差別<strong>不在 ANN 演算法</strong>，因為大家做的就是這兩三種；差別在帶條件的搜尋、刪除與重建、新鮮度，以及誰被 叫起來處理。</p>
+<p>可以直接跑的模組、notebook，還有一頁把上面每一段都動畫化的互動頁面都在 repo 裡： <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2067%20-%20ivf%20and%20product%20quantization">day 67 on GitHub</a></p>
+</body>
+</html>

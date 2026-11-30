@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>Day 68 — BM25、hybrid、rerank：檢索是一個工具，不是一個索引</title>
+<style>
+body   { max-width: 46rem; margin: 3rem auto; padding: 0 1.5rem;
+         font-family: Georgia, 'Times New Roman', serif; font-size: 20px;
+         line-height: 1.7; color: #191919; background: #fff; }
+h1     { font-size: 2.1em; line-height: 1.2; margin: 0 0 .6em; }
+h2     { font-size: 1.5em; line-height: 1.3; margin: 1.8em 0 .4em; }
+h3     { font-size: 1.2em; margin: 1.5em 0 .3em; }
+p      { margin: 0 0 1.2em; }
+a      { color: #191919; }
+img    { max-width: 100%; display: block; margin: 1.6em auto; }
+pre    { background: #f2f2f2; border-radius: 4px; padding: 1em 1.2em;
+         overflow-x: auto; font-size: 15px; line-height: 1.5;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; }
+code   { background: #f2f2f2; padding: .1em .35em; border-radius: 3px;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; font-size: .85em; }
+pre code { background: none; padding: 0; font-size: inherit; }
+blockquote { border-left: 3px solid #191919; margin: 0 0 1.2em; padding-left: 1.2em;
+             font-style: italic; }
+hr     { border: none; border-top: 1px solid #ddd; margin: 2.5em 0; }
+li     { margin: .3em 0; }
+</style>
+</head>
+<body>
+<h1>Day 68 — BM25、hybrid、rerank：檢索是一個工具，不是一個索引</h1>
+<p>程式碼：<a href="https://github.com/KingRei/100DaysPython/tree/master/day%2068%20-%20bm25%20hybrid%20search%20and%20rerank">day 68 on GitHub</a></p>
+<p><em>100 Days of Python - day 68</em></p>
+<p>六千份文件，三種問法。字面比對在其中一種拿到 <strong>0.906</strong>，在另一種只有 <strong>0.233</strong>；embedding 在同樣那兩種是 0.267 和 0.364。這幾個數字之間，文件一個字都沒有變——變的只有問題怎麼問。</p>
+<p>這就是這一天的全部：<strong>哪一個檢索器比較好，是「問題」的性質，不是語料的性質</strong>，而一個只回報 單一數字的評估，等於把這件事平均掉了。</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2068%20-%20bm25%20hybrid%20search%20and%20rerank/imgs/day68_0.png">
+<p><a href="https://medium.com/100-days-of-python">Day 66</a> 跟 <a href="https://medium.com/100-days-of-python">Day 67</a> 回答的是「誰離得最近」。這一天回答的是系統 真正在問的那個問題：<strong>最後進到 context window 的是什麼，而把它放進去花了多少錢</strong>。</p>
+<h2>索引就是一本字典，BM25 是三個修正</h2>
+<p>倒排索引的資料結構只有一句話：每個字記住「哪些文件有我、各有幾次」。一個查詢只會碰到它自己 那幾個字的清單。</p>
+<pre><code>def __init__(self, docs, k1=1.5, b=0.75):
+    self.postings = defaultdict(list)                # term -&gt; [(doc, tf)]
+    for i, d in enumerate(docs):
+        for term, tf in Counter(d).items():
+            self.postings[term].append((i, tf))
+
+def idf(self, term):
+    df = self.df.get(term, 0)
+    return math.log(1 + (self.N - df + 0.5) / (df + 0.5))
+
+def score(self, query, k=10, candidates=None):
+    for term in set(query):
+        if term not in self.postings:
+            continue                                 # a word nobody wrote
+        ids, tf = self.postings[term]
+        dl = self.lengths[ids]
+        denom = tf + self.k1 * (1 - self.b + self.b * dl / self.avgdl)
+        scores[ids] += self.idf(term) * (tf * (self.k1 + 1)) / denom</code></pre>
+<p>最後那四行就是 BM25，而且每一行都是在修正「直接數有幾個字」這個直覺。<strong>idf</strong>：到處都有的字 不帶任何資訊。<strong>k1</strong>：同一個字第十次出現遠不如第二次值錢，所以詞頻要先過 <code>x / (x + k1)</code>。 <strong>b</strong>：長文件本來就什麼字都比較多，所以飽和點要跟著文件長度縮放。</p>
+<p>這些修正值多少分？同一個索引，換兩種計分方式：</p>
+<pre><code>tf-idf cosine，不飽和、不管長度 : 0.453
+BM25（同一個索引）             : 0.828</code></pre>
+<p>中間那 0.375 全部來自那兩個修正。而且兩者之中，長度那個出力比較大：</p>
+<pre><code>b      recall       k1     recall
+0.0     0.653      0.4      0.833
+0.5     0.792      1.2      0.828
+0.75    0.828      1.5      0.828
+1.0     0.842      2.5      0.808</code></pre>
+<p><code>b = 0</code> 就是「完全不管文件多長」，直接掉 0.189。那正是 Day 65 在 dot product 裡抓到的同一個 長度偏誤，只是從相反方向走過來——兩天從不同角度撞到同一件事，通常代表它是真的。</p>
+<h2>三種問法，三個不同的贏家</h2>
+<p>語料裡有三種問題：用文件自己的字問、用另一套字問、直接報出識別碼。</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2068%20-%20bm25%20hybrid%20search%20and%20rerank/imgs/day68_1.png">
+<pre><code>問法                      BM25   embedding   grep   回傳空的
+用文件自己的字問         0.828       0.792  0.239       23%
+用別的字問               0.233       0.364  0.008       92%
+直接報出識別碼           0.906       0.267  0.356       12%</code></pre>
+<p>天花板（照文件真正被寫出來的主題比例排）是 0.967，所以中間那一列，任何只讀字面的方法都離得 很遠。</p>
+<p><code>grep</code> 那一欄是一個會用工具的 agent 真正拿得到的東西：精確比對、沒有排名。它在識別碼那欄很 強，而在換句話說那欄<strong>有 92% 的問題直接回傳空的</strong>——而且是安靜地，因為空清單不是錯誤。 一個回傳空的工具，看起來跟「語料裡根本沒有」一模一樣，這件事得有人告訴 agent。</p>
+<h2>混合，以及為什麼固定權重是一場賭</h2>
+<pre><code>def weighted_fusion(bm, dn, w, k=10, pool=200):
+    &quot;&quot;&quot;Normalise both score lists over the same pool, then add them.&quot;&quot;&quot;
+    pool_ids = np.union1d(np.argsort(-bm)[:pool], np.argsort(-dn)[:pool])
+    s = w * normalise(bm, pool_ids) + (1 - w) * normalise(dn, pool_ids)
+    return pool_ids[np.argsort(-s)[:k]]</code></pre>
+<pre><code>問法          w=0   w=0.25   w=0.5   w=0.75    w=1     RRF
+plain       0.792    0.869   0.897    0.875  0.828   0.889
+paraphrase  0.364    0.350   0.328    0.289  0.233   0.300
+rare        0.267    0.422   0.639    0.842  0.906   0.386</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2068%20-%20bm25%20hybrid%20search%20and%20rerank/imgs/day68_2.png">
+<p>三種問法的最佳權重分別是 0.5、0、1。<strong>沒有任何一個設定對三者都對</strong>，所以你 ship 出去的那個 權重，就是在賭使用者會怎麼問。</p>
+<p>大家的標準逃生門是 RRF：把分數丟掉，只加 <code>1/(60 + 名次)</code>。在第一種問法上它什麼都不用被告知 就落在 0.889，只比最佳權重低一點點——這正是大家愛用它的理由；但在識別碼那種問法上它只有 0.386，而適合那種問題的權重可以拿到 0.906，因為 <strong>RRF 分不出「兩邊都對」和「一邊對、另一邊 瞎」</strong>。Day 65 從另一邊看到的是同一件事。</p>
+<h2>rerank 只有兩條鐵律</h2>
+<pre><code>for n in shortlists:
+    first = [bm.search(q[family], n)[0] for q in world[&#x27;queries&#x27;]]
+    second = []
+    for q, sh in zip(world[&#x27;queries&#x27;], first):
+        s = dn.vectors[sh] @ dn.embed(q[family])      # the second model
+        second.append([int(sh[j]) for j in np.argsort(-s)[:k]])</code></pre>
+<pre><code>名單長度   第一階段   天花板   重排後   模型呼叫
+      10      0.233    0.233    0.233         10
+      25      0.233    0.314    0.253         25
+      50      0.233    0.367    0.264         50
+     100      0.233    0.453    0.281        100
+     200      0.233    0.636    0.333        200</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2068%20-%20bm25%20hybrid%20search%20and%20rerank/imgs/day68_3.png">
+<p><strong>第一條：rerank 永遠不可能超過它拿到的名單。</strong> 天花板那欄就是名單自己的 recall，重排後的 數字永遠在它底下。拿十個結果來重排是純粹的浪費——0.233 進、0.233 出。拿兩百個才有東西可找 （比第一階段多 43%），而成本是<strong>嚴格線性</strong>的，因為每個候選都是一次模型呼叫。</p>
+<p><strong>第二條：只有在第二個模型對這種問題真的比較強時，rerank 才有用。</strong> 同一份程式換一種問法：</p>
+<pre><code>名單長度   第一階段   天花板   重排後
+      25      0.828    0.894    0.847
+     100      0.828    0.928    0.825
+     200      0.828    0.956    0.828</code></pre>
+<p>天花板一路爬到 0.956，重排後卻卡在 0.828 動也不動，而每一對還是照收錢。</p>
+<p>至於我自己手寫的那個版本——取每份文件最好的 40 字視窗、用詞彙重疊計分——把 0.828 打到 <strong>0.631</strong>，每題還花了 1,073 次比對。機制才是重點：那個分數是對「這份文件剛好有幾個視窗」取 最大值，所以長文件有比較多次抽中好視窗的機會。它推上來的文件平均有 20.5 個視窗，全語料平均 才 12.6——這是在用長度排名，只是繞了一圈。<strong>一個 reranker 的好壞，完全等於它裡面那個模型的 好壞</strong>，而這正是「付錢買 cross-encoder 而不是自己寫一個」的全部理由。</p>
+<h2>真正會綁住你的那個預算</h2>
+<p>檢索品質從來不是稀缺資源，<strong>context 才是</strong>。</p>
+<pre><code>會被貼進 prompt 的東西        tokens    k   recall@k
+前 10 份整篇                   3,576   10      0.828
+前 3 份整篇                    1,345    3      0.728
+那 3 份裡最相關的那一段          120    3      0.728</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2068%20-%20bm25%20hybrid%20search%20and%20rerank/imgs/day68_4.png">
+<p>第 4 到第 10 名佔掉 62% 的 context，而留下來的三份仍然拿到它們能拿的 0.728。<strong>這才是 reranker 真正的工作：不是找到更多，而是讓你敢貼得更少。</strong> 再把每份文件砍到最相關的那一段， 帳單從 3,576 個 token 變成 120 個——同樣那幾份文件；不過最後那個 recall 還是在講「文件」， 模組並沒有去檢查那 120 個 token 裡是否還留著證據。</p>
+<p>切塊是同一件事的另一半，而它不是免費的：</p>
+<pre><code>索引的單位                      條目數   postings   recall
+一份文件一條                     6,000     2.0 MB    0.828
+每 40 字一塊                    75,328     9.5 MB    0.625
+塊 ＋ 文件自己的大意             75,328     9.8 MB    0.636</code></pre>
+<p>十二倍的索引條目、五倍的 postings，而在這個語料上是<strong>掉</strong> 0.203——因為這些問題的證據攤在 整份文件上，而一塊 40 字只看得到平均文件的 14%。把文件自己的大意貼進每一塊（contextual chunking）贏回 一點，代價是多 3% 的 postings。誠實的講法是條件句：<strong>答案是長文件裡某一段的時候才切，而且 一定要在自己的語料上量</strong>。</p>
+<h2>然後是 2026 年真正在用的那套</h2>
+<p>上面全部都預設一條管線：把語料 embed 起來、取 top-k、貼進去。那不是那些寫程式的 agent 在做 的事。下面是另一種做法，而且它不需要任何管線沒有的索引：</p>
+<pre><code>def agent_search(world, bm, dn, query, k=10, read=5, threshold=0.85):
+    specific = rare_terms(bm, query)                  # df &lt;= 50
+    if specific:                                      # it named something
+        hits = grep(docs, specific, limit=400, mode=&#x27;any&#x27;)
+        if hits:
+            s = bm.score(query)
+            ranked = sorted(hits, key=lambda i: -s[i])[:k]
+            return ranked, &#x27;grep, then rank the hits&#x27;, tokens_of(docs, ranked[:read])
+
+    if lexical_coverage(bm, docs, query) &gt;= threshold:  # its words are in there
+        seen = list(bm.search(query, k)[0][:read])
+        base = bm.score(query)
+    else:                                               # they are not
+        seen = list(dn.search(query, k)[0][:read])
+        base = dn.vectors @ dn.embed(query)
+    out, _ = feedback_round(world, bm, dn, query, seen, base=base, k=k)
+    return list(out), &#x27;search, read, search again&#x27;, tokens_of(docs, seen)</code></pre>
+<pre><code>問法          BM25   embedding   只有 feedback   這個迴圈
+plain        0.828       0.792           0.833      0.833
+paraphrase   0.233       0.364           0.464      0.400
+rare         0.906       0.267           0.319      0.997</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2068%20-%20bm25%20hybrid%20search%20and%20rerank/imgs/day68_5.png">
+<p>三個分支、沒有新演算法，而選擇的依據只有一個量：<strong>查詢裡的字，在語料裡找不找得到一起出現</strong>。 <strong>recall 是從「讀」那一步來的</strong>——它讀過的那五份文件，正好就是用你缺的那套字寫的，所以把它們 的字加進查詢（原本的字留著）就是免費的 query expansion。</p>
+<p>它也誠實地有缺點：中間那一列它只有 0.400，比單純的 feedback 迴圈（0.464）還低，因為路由把 其中幾題送去了字面那條分支。路由是一個門檻值，而門檻值總有錯的時候。</p>
+<p>迴圈的另一半才是會咬人的。「看第一批結果落在哪個資料夾，然後只在那裡找」是很自然的下一步， 而那個資料夾有 92% 的機率是對的：</p>
+<pre><code>讀完之後重新排序（不縮範圍）     0.833
+縮到第一批結果所在的資料夾       0.697</code></pre>
+<p>92% 還是不夠——而且這是賭兩次：就算資料夾猜對了，那題的答案也只有 85% 真的放在那裡，因為 一份由兩個主題寫成的文件只會被歸到其中一個底下。範圍外的東西不是被排到後面，是<strong>直接消失</strong>， 之後再怎麼重問都碰不到。 <strong>縮小範圍的錯誤是不可逆的，重新排序的錯誤不是。</strong> 如果這篇只帶走一條設計原則，帶這條。</p>
+<h2>真實世界裡長什麼樣</h2>
+<p><code>rank_bm25</code>、Elasticsearch、Lucene、Tantivy 都把 <code>k1</code> 跟 <code>b</code> 開給你，預設大約是 1.2 跟 0.75。 Weaviate、Qdrant、Milvus、pgvector 都有融合的旋鈕，而且多半預設 RRF——看起來最安全的那個選擇， 不是最好的那個。rerank 則有 bge-reranker、Jina、Voyage、Cohere Rerank，或直接讓 LLM 給段落 打分；成本要按 (query, passage) 對算，而名單長度照上面那張天花板表決定。</p>
+<p>然後是那些寫程式的 agent 真正在做的事：<strong>Claude Code 根本不建向量索引</strong>——記憶就是檔案，模型 掃幾個檔案的標頭挑著讀，迴圈是 plan → glob/grep → read → 修查詢 → 再讀 → compact → 回答。 Cursor、Windsurf、Cline、Amp 在 2026 年都收斂到同一個形狀，這條路線的名字叫 agentic search， 或者 vectorless RAG。</p>
+<p>反方的論點也值得同樣的篇幅。Milvus 寫過一篇〈Why I&#x27;m Against Claude Code&#x27;s Grep-Only Retrieval〉，論點是：一個 repo 是異常友善的語料——檔名、目錄、符號、import，全都是 grep 可以 站上去的結構——而在完全沒有這些結構的語料上，grep 的召回就是上面那張表的 paraphrase 列： 0.008，而且 92% 的問題回傳空的。</p>
+<p>兩邊都對，而那張表說了什麼時候套用哪一邊：<strong>語料有結構（檔名、路徑、識別碼）就先用工具檢索； 只有當問題沒辦法用語料自己的字問出來時，才去付向量的錢。</strong></p>
+<p>可以直接跑的模組、notebook，還有一頁把上面每一段都動畫化的互動頁面都在 repo 裡： <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2068%20-%20bm25%20hybrid%20search%20and%20rerank">day 68 on GitHub</a></p>
+</body>
+</html>

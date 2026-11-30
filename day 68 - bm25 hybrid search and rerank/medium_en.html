@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>BM25, hybrid search and reranking: retrieval is a tool, not an index</title>
+<style>
+body   { max-width: 46rem; margin: 3rem auto; padding: 0 1.5rem;
+         font-family: Georgia, 'Times New Roman', serif; font-size: 20px;
+         line-height: 1.7; color: #191919; background: #fff; }
+h1     { font-size: 2.1em; line-height: 1.2; margin: 0 0 .6em; }
+h2     { font-size: 1.5em; line-height: 1.3; margin: 1.8em 0 .4em; }
+h3     { font-size: 1.2em; margin: 1.5em 0 .3em; }
+p      { margin: 0 0 1.2em; }
+a      { color: #191919; }
+img    { max-width: 100%; display: block; margin: 1.6em auto; }
+pre    { background: #f2f2f2; border-radius: 4px; padding: 1em 1.2em;
+         overflow-x: auto; font-size: 15px; line-height: 1.5;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; }
+code   { background: #f2f2f2; padding: .1em .35em; border-radius: 3px;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; font-size: .85em; }
+pre code { background: none; padding: 0; font-size: inherit; }
+blockquote { border-left: 3px solid #191919; margin: 0 0 1.2em; padding-left: 1.2em;
+             font-style: italic; }
+hr     { border: none; border-top: 1px solid #ddd; margin: 2.5em 0; }
+li     { margin: .3em 0; }
+</style>
+</head>
+<body>
+<h1>BM25, hybrid search and reranking: retrieval is a tool, not an index</h1>
+<p>Code: <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2068%20-%20bm25%20hybrid%20search%20and%20rerank">day 68 on GitHub</a></p>
+<p><em>100 Days of Python - day 68</em></p>
+<p>Six thousand documents, three ways of asking about them. Word matching gets <strong>0.906</strong> on one of them and <strong>0.233</strong> on another. The embedding gets 0.267 and 0.364 on the same two. Nothing about the documents changed between those numbers - only how the question was phrased.</p>
+<p>That is the whole day. <strong>Which retriever is better is a property of the question, not of the corpus</strong>, and an evaluation that reports one number has averaged that fact away.</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2068%20-%20bm25%20hybrid%20search%20and%20rerank/imgs/day68_0.png">
+<p><a href="https://medium.com/100-days-of-python">Day 66</a> and <a href="https://medium.com/100-days-of-python">Day 67</a> answered &quot;which documents are closest&quot;. This one answers the question a system actually asks: what ends up in the context window, and what did it cost to put it there.</p>
+<h2>The index is a dictionary, and BM25 is three corrections</h2>
+<p>An inverted index is one line of data structure: every word remembers which documents contain it and how many times. A query only ever touches the lists of its own words.</p>
+<pre><code>def __init__(self, docs, k1=1.5, b=0.75):
+    self.postings = defaultdict(list)                # term -&gt; [(doc, tf)]
+    for i, d in enumerate(docs):
+        for term, tf in Counter(d).items():
+            self.postings[term].append((i, tf))
+
+def idf(self, term):
+    df = self.df.get(term, 0)
+    return math.log(1 + (self.N - df + 0.5) / (df + 0.5))
+
+def score(self, query, k=10, candidates=None):
+    for term in set(query):
+        if term not in self.postings:
+            continue                                 # a word nobody wrote
+        ids, tf = self.postings[term]
+        dl = self.lengths[ids]
+        denom = tf + self.k1 * (1 - self.b + self.b * dl / self.avgdl)
+        scores[ids] += self.idf(term) * (tf * (self.k1 + 1)) / denom</code></pre>
+<p>Those last four lines are BM25, and every one of them is a correction of the obvious thing. <strong>idf</strong>: a word that is everywhere tells you nothing. <strong>k1</strong>: the tenth occurrence of a word means much less than the second, so term frequency goes through <code>x / (x + k1)</code> instead of <code>x</code>. <strong>b</strong>: a long document contains more of every word by accident, so the saturation point scales with its length.</p>
+<p>How much is that worth? Here is the same index scored with and without them:</p>
+<pre><code>tf-idf cosine, no saturation, no length normalisation : 0.453
+BM25 on exactly the same index                        : 0.828</code></pre>
+<p>The 0.375 between those two lines is those two corrections and nothing else. And of the two, the length one does the heavy lifting:</p>
+<pre><code>b      recall       k1     recall
+0.0     0.653      0.4      0.833
+0.5     0.792      1.2      0.828
+0.75    0.828      1.5      0.828
+1.0     0.842      2.5      0.808</code></pre>
+<p><code>b = 0</code> is &quot;ignore length entirely&quot; and it costs 0.189. That is the same length bias Day 65 found hiding in a dot product, arrived at from the opposite direction - which is a good sign that it is real and not a quirk of either day.</p>
+<h2>Three questions, three different winners</h2>
+<p>The corpus has three query families: asked in the words documents use, asked in a different vocabulary, and naming an identifier exactly.</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2068%20-%20bm25%20hybrid%20search%20and%20rerank/imgs/day68_1.png">
+<pre><code>question family                      BM25   embedding   grep   returns nothing
+asked in the words documents use    0.828       0.792  0.239               23%
+asked in different words            0.233       0.364  0.008               92%
+names an identifier exactly         0.906       0.267  0.356               12%</code></pre>
+<p>The ceiling - ranking by the topic mixture the documents were actually written from - is 0.967, so nothing that only reads words gets close on the middle row.</p>
+<p>The <code>grep</code> column is the one a tool-using agent actually has: exact matching, no ranking. It is excellent at the identifier, and on the paraphrase questions it <strong>returns nothing at all 92% of the time</strong> - silently, because an empty list is not an error. A tool that returns nothing looks exactly like a corpus that contains nothing, and an agent has to be told the difference.</p>
+<h2>Fusing them, and why a fixed weight is a bet</h2>
+<pre><code>def weighted_fusion(bm, dn, w, k=10, pool=200):
+    &quot;&quot;&quot;Normalise both score lists over the same pool, then add them.&quot;&quot;&quot;
+    pool_ids = np.union1d(np.argsort(-bm)[:pool], np.argsort(-dn)[:pool])
+    s = w * normalise(bm, pool_ids) + (1 - w) * normalise(dn, pool_ids)
+    return pool_ids[np.argsort(-s)[:k]]</code></pre>
+<pre><code>family        w=0   w=0.25   w=0.5   w=0.75    w=1     RRF
+plain       0.792    0.869   0.897    0.875  0.828   0.889
+paraphrase  0.364    0.350   0.328    0.289  0.233   0.300
+rare        0.267    0.422   0.639    0.842  0.906   0.386</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2068%20-%20bm25%20hybrid%20search%20and%20rerank/imgs/day68_2.png">
+<p>The best weight is 0.5 for one family, 0 for another and 1 for the third. There is no setting of that dial that is right for all three, so <strong>the weight you ship is a bet on which questions your users ask</strong>.</p>
+<p>Reciprocal rank fusion is the usual escape: throw the scores away and add <code>1/(60 + rank)</code>. On the first family it lands at 0.889 without being told anything - a hair under the best weight, which is exactly why people reach for it. On the third it gives 0.386 where the weight that suits those questions gives 0.906, because <strong>RRF cannot tell &quot;both lists agree&quot; from &quot;one list is right and the other is blind&quot;</strong>. Day 65 found the same thing from the other side.</p>
+<h2>Reranking has exactly two rules</h2>
+<pre><code>for n in shortlists:
+    first = [bm.search(q[family], n)[0] for q in world[&#x27;queries&#x27;]]
+    second = []
+    for q, sh in zip(world[&#x27;queries&#x27;], first):
+        s = dn.vectors[sh] @ dn.embed(q[family])      # the second model
+        second.append([int(sh[j]) for j in np.argsort(-s)[:k]])</code></pre>
+<pre><code>shortlist   first stage   ceiling   reranked   model calls
+       10         0.233     0.233      0.233            10
+       25         0.233     0.314      0.253            25
+       50         0.233     0.367      0.264            50
+      100         0.233     0.453      0.281           100
+      200         0.233     0.636      0.333           200</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2068%20-%20bm25%20hybrid%20search%20and%20rerank/imgs/day68_3.png">
+<p><strong>Rule one: a reranker can never beat its shortlist.</strong> The ceiling column is the recall of the shortlist itself and every reranked number sits under it. Fetching ten results and reordering them is pure cost - 0.233 in, 0.233 out. Fetching two hundred gives the reranker something to find, 43% more than the first stage, and the cost is exactly linear in the shortlist, because every candidate is a model call.</p>
+<p><strong>Rule two: it only helps if the second model is better than the first one on that query.</strong> The same code on the other family:</p>
+<pre><code>shortlist   first stage   ceiling   reranked
+       25         0.828     0.894      0.847
+      100         0.828     0.928      0.825
+      200         0.828     0.956      0.828</code></pre>
+<p>The ceiling climbs to 0.956 and the reranked column never leaves 0.828, while every pair is still billed.</p>
+<p>And the version I wrote myself - score the best 40-token window of each document by term overlap - takes 0.828 down to <strong>0.631</strong> over 1,073 pairs per query. The mechanism is the interesting part: the score is a <em>maximum</em> over however many windows a document happens to have, so long documents get more chances at a lucky window. The documents it promotes average 20.5 windows against 12.6 for the corpus. It is ranking by length with extra steps. A reranker is exactly as good as the model inside it, which is the entire argument for paying for a cross-encoder instead of writing one.</p>
+<h2>The budget that actually binds</h2>
+<p>Retrieval quality is not the scarce resource. Context is.</p>
+<pre><code>what gets pasted            tokens    k   recall@k
+top 10 whole documents       3,576   10      0.828
+top 3 whole documents        1,345    3      0.728
+best passage of those 3        120    3      0.728</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2068%20-%20bm25%20hybrid%20search%20and%20rerank/imgs/day68_4.png">
+<p>Results four to ten are 62% of the context window, and the three that stay still hold 0.728 of what they could. <strong>That is a reranker&#x27;s real job: not finding more, but making it safe to paste less.</strong> Cut each document down to its best passage and the bill goes from 3,576 tokens to 120 - for the same documents, though that last recall figure is still about the documents: the module does not check that the 120 tokens it kept still contain the evidence.</p>
+<p>Chunking is the other half of that, and it is not free:</p>
+<pre><code>index unit                           entries   postings   recall
+one per document                       6,000     2.0 MB    0.828
+one per 40-token chunk                75,328     9.5 MB    0.625
+chunks + the document&#x27;s own gist      75,328     9.8 MB    0.636</code></pre>
+<p>Twelve times the index entries, five times the postings, and on this corpus a <strong>loss</strong> of 0.203 - because the evidence for these questions is spread over the whole document and a 40-token chunk sees 14% of an average one. Pasting the document&#x27;s own gist into every chunk (contextual chunking) wins part of it back for 3% more postings. The honest statement is the conditional one: chunk when the answer is a section of something longer, and measure it, because the same change on a corpus of short focused documents is a straight loss.</p>
+<h2>And now the part that is actually used in 2026</h2>
+<p>Everything above assumes a pipeline: embed the corpus, retrieve top-k, paste. That is not what the coding agents do. Here is the alternative, and it needs no index the pipeline does not already have:</p>
+<pre><code>def agent_search(world, bm, dn, query, k=10, read=5, threshold=0.85):
+    specific = rare_terms(bm, query)                  # df &lt;= 50
+    if specific:                                      # it named something
+        hits = grep(docs, specific, limit=400, mode=&#x27;any&#x27;)
+        if hits:
+            s = bm.score(query)
+            ranked = sorted(hits, key=lambda i: -s[i])[:k]
+            return ranked, &#x27;grep, then rank the hits&#x27;, tokens_of(docs, ranked[:read])
+
+    if lexical_coverage(bm, docs, query) &gt;= threshold:  # its words are in there
+        seen = list(bm.search(query, k)[0][:read])
+        base = bm.score(query)
+    else:                                               # they are not
+        seen = list(dn.search(query, k)[0][:read])
+        base = dn.vectors @ dn.embed(query)
+    out, _ = feedback_round(world, bm, dn, query, seen, base=base, k=k)
+    return list(out), &#x27;search, read, search again&#x27;, tokens_of(docs, seen)</code></pre>
+<pre><code>family        BM25   embedding   feedback only   the agent
+plain        0.828       0.792           0.833       0.833
+paraphrase   0.233       0.364           0.464       0.400
+rare         0.906       0.267           0.319       0.997</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2068%20-%20bm25%20hybrid%20search%20and%20rerank/imgs/day68_5.png">
+<p>Three branches, no new algorithm, and one measurement to choose between them: whether the words in the question turn up together anywhere at all. <strong>The reading step is where the recall comes from</strong> - the five documents it looked at are written in exactly the vocabulary the question was missing, so adding their words to the query (and keeping the original) is free query expansion.</p>
+<p>It is honest about its limits too: on the middle row it gets 0.400, below the plain feedback loop&#x27;s 0.464, because the router sends a few of those questions down the lexical branch. The router is a threshold, and thresholds are wrong sometimes.</p>
+<p>The other half of the loop is where it bites. &quot;Look at which folder the first results came from, then search only there&quot; is the natural next step, and the folder is right 92% of the time:</p>
+<pre><code>re-rank after reading, no narrowing             0.833
+narrow to the folder the first hits came from   0.697</code></pre>
+<p>Ninety-two percent is not enough - and it is a bet twice over, because even when the folder is right, only 85% of that question&#x27;s answers are filed there: a document written from two topics gets filed under one of them. Everything outside the folder is not ranked lower, it is gone, and no amount of re-asking reaches it. <strong>Narrowing errors are irreversible; re-ranking errors are not.</strong> If you take one design rule from this article, take that one.</p>
+<h2>What this looks like outside a toy</h2>
+<p><code>rank_bm25</code>, Elasticsearch, Lucene and Tantivy all expose <code>k1</code> and <code>b</code> and default them to roughly 1.2 and 0.75. Weaviate, Qdrant, Milvus and pgvector all ship a fusion knob, and most default to RRF - the safe-looking choice, not the best one. For reranking there are bge-reranker, Jina, Voyage, Cohere Rerank, or an LLM scoring passages directly; price it per (query, passage) pair and set the shortlist from the ceiling column above.</p>
+<p>And then there is the thing the coding agents actually do. <strong>Claude Code builds no vector index at all</strong>: memory is files, the model reads the headers of a few of them, and the loop is plan → glob/grep → read → refine the query → read again → compact → answer. Cursor, Windsurf, Cline and Amp converged on the same shape during 2026; the name that stuck is agentic search, or vectorless RAG.</p>
+<p>The counter-argument deserves equal space. Milvus published <em>Why I&#x27;m Against Claude Code&#x27;s Grep-Only Retrieval</em>, and the argument is that a repository is an unusually friendly corpus - filenames, directories, symbols, imports, all of it structure a grep can stand on - and that on a corpus with none of that, grep&#x27;s recall is the paraphrase row: 0.008, with nothing returned 92% of the time.</p>
+<p>Both are right, and the table says which applies when. <strong>If the corpus has structure - names, paths, identifiers - search it with tools first. Pay for vectors when the question cannot be phrased in the corpus&#x27;s own words.</strong></p>
+<p>The runnable module, the notebook and an interactive page that animates all of this are in the repo: <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2068%20-%20bm25%20hybrid%20search%20and%20rerank">day 68 on GitHub</a></p>
+</body>
+</html>

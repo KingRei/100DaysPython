@@ -261,13 +261,16 @@ function rowBars(sh, rows, o){
 
 /* ================================================================ tab 1: the walk */
 const CODE_WALK = [
-  'def search(q, k, ef):',
-  '    ep = entry_point',
-  '    for layer in range(top, 0, -1):      # express lanes, one hop at a time',
-  '        ep = greedy_step(q, ep, layer)   # ef = 1 up here',
+  'def search(self, q, k=10, ef=50):',
+  '    """Descend with ef = 1, then explore the bottom layer."""',
+  '    ep = [self.entry]                     # one point, on the top layer',
+  '    for l in range(self.levels[self.entry], 0, -1):',
+  '        # greedy: hop to the closest neighbour, one candidate alive',
+  '        ep = [self._search_layer(q, ep, 1, l)[0][1]]',
   '',
-  '    cands = search_layer(q, ep, ef, 0)   # bottom layer: keep ef alive',
-  '    return sorted(cands)[:k]'
+  '    found = self._search_layer(q, ep, max(ef, k), 0)   # ef matters here',
+  '    alive = [(d, i) for d, i in found if i not in self.deleted]',
+  '    return [i for _, i in sorted(alive)[:k]]'
 ];
 function walkStage(phase){
   const sh = [];
@@ -318,7 +321,7 @@ function walkFrames(){
     F.push({shapes:caps(walkStage(p), {cap:p === 2
               ? {zh:'底層：ef 個候選一起活著', en:'the bottom layer: ef candidates kept alive'}
               : {zh:'上層：一次一步的貪婪下降', en:'the upper layers: one greedy hop at a time'}}),
-            line:[1, 3, 5][p], view:VIEW,
+            line:[2, 5, 7][p], view:VIEW,
             panels:[{lbl:'distances', chips:[chip(String(HEAD.hnsw_dist), 'ok')]},
                     {lbl:'brute force', chips:[chip(String(HEAD.bf_dist), 'dim')]},
                     {lbl:'recall@10', chips:[chip(R3(HEAD.recall), 'act')]}],
@@ -329,11 +332,21 @@ function walkFrames(){
 
 /* ================================================================ tab 2: layers */
 const CODE_LAYERS = [
-  '# each point picks a level once, and keeps it forever',
-  'level = floor(-ln(uniform()) * (1 / ln(M)))',
+  'self.ml = 1.0 / math.log(M)           # so E[level] = 1 / ln(M)',
   '',
-  '# so layer l holds about N / M**l points:',
-  '#   layer 0 = everything, layer 1 = 1/M, layer 2 = 1/M**2 ...'
+  'def _random_level(self):',
+  '    # geometric: probability 1/M of climbing one more level',
+  '    return int(-math.log(self.rng.random()) * self.ml)',
+  '',
+  'def add(self, vec):',
+  '    level = self._random_level()      # drawn once, kept forever',
+  '    self.levels.append(level)',
+  '    while len(self.graph) <= level:',
+  '        self.graph.append({})         # a brand new top layer',
+  '    for l in range(level + 1):',
+  '        self.graph[l][idx] = []       # lives on every layer <= level',
+  '    if level > self.levels[self.entry]:',
+  '        self.entry = idx              # ...and becomes the entry point'
 ];
 function layerFrames(){
   const F = new Frames();
@@ -354,7 +367,7 @@ function layerFrames(){
   });
   F.push({shapes:caps(sh, {cap:{zh:'N = ' + CFG.docs.toLocaleString() + '、M = ' + CFG.M,
                                 en:'N = ' + CFG.docs.toLocaleString() + ', M = ' + CFG.M}}),
-          line:1, view:VIEW,
+          line:4, view:VIEW,
           panels:[{lbl:'layers', chips:[chip(String(LAYERS.length), 'ok')]},
                   {lbl:'top layer', chips:[chip(LAYERS[LAYERS.length - 1].nodes + ' points', 'act')]}],
           msg:{zh:'每個點插入時抽一次層數，抽到的分布讓**每一層大約是下一層的 1/M**（實測 ' + LAYERS.map(r => r.nodes).join(' → ') + '，理論值 ' + LAYERS.map(r => Math.round(r.expected)).join(' → ') + '）。這就是 Day 31 skip list 的同一招：在底下那層「全部的資料」之上疊幾層稀疏的索引，只是這裡的「下一個元素」沒有定義，所以用圖代替串列。',
@@ -364,12 +377,24 @@ function layerFrames(){
 
 /* ================================================================ tab 3: ef */
 const CODE_EF = [
-  'cands = search_layer(q, entry, ef, layer=0)',
-  '',
-  '# ef is how many candidates stay alive during the walk:',
-  '#   bigger ef -> more neighbours expanded',
-  '#             -> more distance computations',
-  '#             -> better chance of escaping a local pocket'
+  'def _search_layer(self, q, entry_points, ef, layer):',
+  '    """A best-first walk on one graph - everything calls this."""',
+  '    visited    = set(entry_points)',
+  '    candidates = [...]                 # min-heap, nearest first',
+  '    best       = [...]                 # max-heap, at most ef items',
+  '    while candidates:',
+  '        d, c = heapq.heappop(candidates)',
+  '        if best and d > -best[0][0] and len(best) >= ef:',
+  '            break                      # nothing closer can follow',
+  '        fresh = [n for n in self.graph[layer][c] if n not in visited]',
+  '        visited.update(fresh)',
+  '        for dn, n in zip(self._d(q, fresh), fresh):   # the distances',
+  '            if len(best) < ef or dn < -best[0][0]:',
+  '                heapq.heappush(candidates, (dn, n))',
+  '                heapq.heappush(best, (-dn, n))',
+  '                if len(best) > ef:',
+  '                    heapq.heappop(best)      # ef is the only limit',
+  '    return [(-d, i) for d, i in best]'
 ];
 function efFrames(){
   const F = new Frames();
@@ -389,7 +414,7 @@ function efFrames(){
   };
   [1, 3, CURVE.length - 1].forEach((u, i) => {
     F.push({shapes:caps(stage(u), {cap:{zh:'同一個索引，只改 ef', en:'the same index, only ef changes'}}),
-            line:[0, 2, 5][i], view:VIEW,
+            line:[0, 11, 16][i], view:VIEW,
             panels:[{lbl:'ef ' + CURVE[u].ef, chips:[chip(R3(CURVE[u].recall), 'ok'),
                      chip(CURVE[u].dist + ' dist', 'act')]}],
             msg:[
@@ -406,12 +431,22 @@ function efFrames(){
 
 /* ================================================================ tab 4: the flat graph */
 const CODE_FLAT = [
-  '# the experiment: throw the upper layers away',
-  'cands = search_layer(q, entry_point, ef, layer=0)     # same entry',
-  'cands = search_layer(q, random_point, ef, layer=0)    # random entry',
+  'def without_layers(index, queries, gold, ef=50, k=10):',
+  '    """The upper layers are a shortcut, not accuracy - so remove them."""',
+  '    index.dist_calls = 0',
+  '    found = np.array([index.search(q, k, ef) for q in queries])   # normal',
   '',
-  '# published result (ECIR 2026): on high-dimensional data a flat',
-  '# graph matches HNSW and saves 38-39% of peak build memory at 100M'
+  '    index.dist_calls, flat = 0, []',
+  '    for q in queries:',
+  '        got = index._search_layer(q, [index.entry], max(ef, k), 0)',
+  '        flat.append([i for _, i in sorted(got)[:k]])   # layer 0 only',
+  '',
+  '    for q in queries:                                  # ...or start anywhere',
+  '        start = int(rng.integers(0, len(index.data)))',
+  '        got = index._search_layer(q, [start], max(ef, k), 0)',
+  '',
+  '# ECIR 2026: on high-dimensional data a flat graph matches HNSW',
+  '# and saves 38-39% of peak build memory at 100M vectors'
 ];
 function flatFrames(){
   const F = new Frames();
@@ -424,7 +459,7 @@ function flatFrames(){
           {y0:1.75, dy:1.05, x0:4.30, w:2.8, top:Math.max.apply(null, FLAT.map(r => r.dist))});
   F.push({shapes:caps(sh, {cap:{zh:'同一個索引，只是不走上層',
                                 en:'the same index, searched without the express lanes'}}),
-          line:1, view:VIEW,
+          line:7, view:VIEW,
           panels:[{lbl:'with layers', chips:[chip(FLAT[0].dist + ' dist', 'act')]},
                   {lbl:'flat', chips:[chip(FLAT[2].dist + ' dist', 'ok')]}],
           msg:{zh:'**這是這一天最反直覺的一條**：只搜最底層、甚至從隨機一點出發，距離計算 ' + FLAT[0].dist + ' → ' + FLAT[2].dist + '、召回 ' + R3(FLAT[0].recall) + ' → ' + R3(FLAT[2].recall) + '，等於沒差。不是實作寫壞了——這重現了一篇已發表的結果（ECIR 2026）：在高維資料上階層沒有可量測的好處，而拿掉它在一億向量的規模可以省 38–39% 的建置記憶體。他們的解釋是 **hub highway**：高維空間裡少數幾個點是「大家的鄰居」，底層圖自己就已經有快速道路了。更早的研究則發現階層只在大約 32 維以下才有幫助。',
@@ -434,11 +469,17 @@ function flatFrames(){
 
 /* ================================================================ tab 5: M */
 const CODE_M = [
-  '# M is how many neighbours each point keeps (2M on the bottom layer)',
   'ix = HNSW(dim, M=12, ef_construction=60)',
+  'self.M  = M             # neighbours per point on layers >= 1',
+  'self.M0 = 2 * M         # ...and twice as many on the bottom layer',
   '',
-  '# the links are stored next to the vectors:',
-  '#   bytes per point = dim * 4  +  edges_per_node * 4'
+  'def bytes_per_point(self, dtype_bytes=4):',
+  '    vec   = self.dim * dtype_bytes',
+  '    links = self.edges() / len(self.data) * 4      # int32 ids',
+  '    return {\'vector_bytes\': vec, \'link_bytes\': links}',
+  '',
+  '# and every insert runs an ef_construction-sized search per layer,',
+  '# so M is the memory knob and the build-time knob at once'
 ];
 function mFrames(){
   const F = new Frames();
@@ -464,7 +505,7 @@ function mFrames(){
   [0, MS.length - 1].forEach((u, i) => {
     F.push({shapes:caps(stage(u), {cap:{zh:'1,000 個點，ef = 50 時的召回',
                                         en:'1,000 points, recall measured at ef = 50'}}),
-            line:1, view:VIEW,
+            line:[2, 6][i], view:VIEW,
             panels:[{lbl:'M = ' + MS[u].M, chips:[chip(R3(MS[u].recall), 'ok'),
                      chip(MS[u].link + ' B links', 'hot')]}],
             msg:[
@@ -479,13 +520,21 @@ function mFrames(){
 
 /* ================================================================ tab 6: heuristic */
 const CODE_HEUR = [
-  '# plain: keep the m nearest candidates',
-  'return sorted(candidates)[:m]',
+  'def _select(self, q, candidates, m):',
+  '    ordered = sorted(candidates)',
+  '    if not self.heuristic:',
+  '        return [i for _, i in ordered[:m]]      # plain nearest-m',
   '',
-  '# heuristic: keep a candidate only if it is closer to the new point',
-  '# than to anything already kept - that is what saves the long edges',
-  'for d, c in sorted(candidates):',
-  '    if all(d < dist(c, kept) for kept in chosen): chosen.append(c)'
+  '    kept = []',
+  '    for d, i in ordered:',
+  '        if len(kept) >= m:',
+  '            break',
+  '        if kept:',
+  '            to_kept = self._metric(self._store[i], self._store[kept])',
+  '            if d >= float(to_kept.min()):',
+  '                continue   # closer to a kept point than to the new one',
+  '        kept.append(i)     # a direction nobody else covers',
+  '    return kept'
 ];
 function heurFrames(){
   const F = new Frames();
@@ -500,7 +549,7 @@ function heurFrames(){
           {y0:2.00, dy:1.30, x0:3.10, w:3.0, top:1});
     F.push({shapes:caps(sh, {cap:{zh:'12 個群集、M = 6、ef = 25 的設定',
                                 en:'12 clusters, M = 6, ef = 25'}}),
-          line:4, view:VIEW,
+          line:11, view:VIEW,
           panels:[{lbl:'plain', chips:[chip(R3(HEUR[0].recall), 'bad')]},
                   {lbl:'heuristic', chips:[chip(R3(HEUR[1].recall), 'ok')]}],
           msg:{zh:'只留「最近的 m 個」會讓鄰居名單整串都是自己群集裡的點，於是**離開群集的那些邊就不見了**，貪婪走路被關在裡面。啟發式的規則是：一個候選只有在「離新點比離任何已選的鄰居都近」時才留下——這樣長程邊才活得下來。這裡值 ' + Math.round(100 * (HEUR[1].recall - HEUR[0].recall)) + ' 個百分點的召回，代價是比較慢的插入（每個候選都要再跟已經選上的那些比一次）。M 開大之後兩者會收斂——**啟發式是鄰居預算很緊時用來把召回買回來的手段**。',
@@ -510,11 +559,18 @@ function heurFrames(){
 
 /* ================================================================ tab 7: deletions */
 const CODE_DEL = [
-  'def delete(ids):',
-  '    tombstones.update(ids)        # the point stays in the graph',
+  'def delete(self, ids):',
+  '    """A tombstone: the point stays in the graph as a stepping stone."""',
+  '    self.deleted.update(int(i) for i in ids)',
   '',
-  '# at query time it is filtered out of the results,',
-  '# but it is still visited, and still costs a distance computation'
+  'def search(self, q, k=10, ef=50):',
+  '    found = self._search_layer(q, ep, max(ef, k), 0)',
+  '    alive = [(d, i) for d, i in found if i not in self.deleted]',
+  '    return [i for _, i in sorted(alive)[:k]]   # filtered, still visited',
+  '',
+  '# there is no repair - a \'compaction\' is simply a new graph',
+  'survivors = [v for i, v in enumerate(points) if i not in deleted]',
+  'fresh = HNSW(dim, M=M, ef_construction=ef_c).build(survivors)'
 ];
 function delFrames(){
   const F = new Frames();
@@ -540,7 +596,7 @@ function delFrames(){
   [1, DEL.length - 1].forEach((u, i) => {
     F.push({shapes:caps(stage(u), {cap:{zh:'紅色＝花在永遠回傳不了的點上的距離計算',
                                         en:'red: distance computations spent on points that cannot be returned'}}),
-            line:1, view:VIEW,
+            line:[2, 10][i], view:VIEW,
             panels:[{lbl:'30% deleted', chips:[chip(PCT(DEL[1].waste) + ' wasted', 'bad')]},
                     {lbl:'rebuilt', chips:[chip(DEL[2].dist + ' dist', 'ok')]}],
             msg:[
@@ -555,11 +611,16 @@ function delFrames(){
 
 /* ================================================================ tab 8: scaling */
 const CODE_SCALE = [
-  '# brute force: every vector, every query',
-  'scores = q @ data.T                 # N distance computations',
+  '# brute force: every vector, for every query',
+  'scores = queries @ data.T             # N distance computations each',
+  'gold   = np.argsort(-scores)[:, :k]',
   '',
-  '# HNSW: the walk length grows like log N, not like N',
-  'ids = index.search(q, k=10, ef=50)  # a few hundred, whatever N is'
+  '# the index: the walk grows like log N, not like N',
+  'for n in (500, 1_000, 2_000, 3_000):',
+  '    ix = HNSW(dims, M=12, ef_construction=60).build(points[:n])',
+  '    ix.dist_calls = 0',
+  '    ids = [ix.search(q, k=10, ef=50) for q in queries]',
+  '    print(n, ix.dist_calls / len(queries), recall_at_k(ids, gold))'
 ];
 function scaleFrames(){
   const F = new Frames();
@@ -582,7 +643,7 @@ function scaleFrames(){
   });
   F.push({shapes:caps(sh, {cap:{zh:'紅＝暴力搜尋（每個向量），藍＝HNSW（ef 50）',
                                 en:'red = brute force (every vector), teal = HNSW at ef 50'}}),
-          line:4, view:VIEW,
+          line:8, view:VIEW,
           panels:[{lbl:'500', chips:[chip(PCT(SCALE[0].frac), 'bad')]},
                   {lbl:CFG.docs.toLocaleString(), chips:[chip(PCT(SCALE[SCALE.length - 1].frac), 'ok')]}],
           msg:{zh:'語料從 ' + SCALE[0].docs + ' 變成 ' + SCALE[SCALE.length - 1].docs.toLocaleString() + '（六倍），暴力搜尋的距離計算當然也是六倍，而 HNSW 從 ' + SCALE[0].dist + ' 只長到 ' + SCALE[SCALE.length - 1].dist + '——**每查詢的工作量大致隨語料的對數成長**，這就是索引的全部價值。注意召回同時從 ' + R3(SCALE[0].recall) + ' 慢慢掉到 ' + R3(SCALE[SCALE.length - 1].recall) + '：**語料長大之後 ef 要重調**，不是只有資料換了才要調。',
@@ -592,12 +653,17 @@ function scaleFrames(){
 
 /* ================================================================ tab 9: failures */
 const CODE_FAIL = [
-  'ix.set_ef(5); ix.knn_query(q, k=10)   # 1. ef below k',
+  '# 1. ef below k - fewer than k results can even exist',
+  'ix.set_ef(5); ix.knn_query(q, k=10)',
+  'found = self._search_layer(q, ep, max(ef, k) if clamp else ef, 0)',
   '',
-  'ix = hnswlib.Index(space="ip", ...)   # 2. inner product,',
-  'ix.add_items(unnormalised_vectors)    #    vectors not normalised',
+  '# 2. inner product on vectors that were never normalised',
+  'ix = hnswlib.Index(space=\'ip\', dim=d)',
+  'ix.add_items(vectors * np.where(group, 3.0, 1.0)[:, None])',
   '',
-  'gold = ix.knn_query(q, k=10)          # 3. ground truth from the index itself'
+  '# 3. ground truth produced by the index it is grading',
+  'gold = ix.knn_query(q, k=10)                  # always recall 1.000',
+  'gold = brute_force(points, queries, k=10)     # the honest version'
 ];
 function failFrames(){
   const F = new Frames();
@@ -650,7 +716,7 @@ function failFrames(){
   ];
   [0, 1, 2].forEach(i => {
     F.push({shapes:caps(mk(i), {cap:{zh:'三個都不會報錯', en:'none of the three raises an error'}}),
-            line:[0, 3, 5][i], view:VIEW,
+            line:[2, 6, 10][i], view:VIEW,
             panels:[{lbl:'what it looks like', chips:[chip('fine', 'dim')]},
                     {lbl:'what it is', chips:[chip('wrong', 'bad')]}],
             msg:msgs[i]});
@@ -661,8 +727,8 @@ function failFrames(){
 /* ================================================================ meta */
 const DAY_META = {
   title: {zh:'HNSW 分層近鄰圖', en:'HNSW, a layered proximity graph'},
-  sub: {zh:'暴力搜尋要讀過每一個向量，這個索引只讀 ' + PCT(HEAD.frac) + '，而且答對 ' + R3(HEAD.recall),
-        en:'brute force reads every vector; this index reads ' + PCT(HEAD.frac) + ' of them and gets ' + R3(HEAD.recall) + ' of the answers right'},
+  sub: {zh:'暴力搜尋要讀過每一個向量，這個索引只讀 ' + PCT(HEAD.frac) + '，而且答對 ' + R3(HEAD.recall) + '　·　右邊的程式碼就是 hnsw.py／HNSW.ipynb 裡實際在跑的那一份',
+        en:'brute force reads every vector; this index reads ' + PCT(HEAD.frac) + ' of them and gets ' + R3(HEAD.recall) + ' of the answers right  ·  the code on the right is what hnsw.py / HNSW.ipynb actually runs'},
   tabs: [
     {id:'walk', label:{zh:'走一次', en:'the walk'},
      stage:{zh:'從上層入口點貪婪下降，底層才展開 ef 個候選',

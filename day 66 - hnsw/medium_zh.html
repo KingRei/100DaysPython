@@ -33,6 +33,16 @@ li     { margin: .3em 0; }
 <p><a href="https://medium.com/100-days-of-python">Day 65</a> 最後停在一個難堪的地方——整份掃過去其實 就是一次矩陣乘法，一萬份文件很夠用，但它嚴格跟資料量成正比。這一天就是用來取代那個掃描的。</p>
 <img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2066%20-%20hnsw/imgs/day66_0.png">
 <p>把這張圖看懂，演算法就講完了。每個點是圖上的一個頂點，每個頂點連到附近幾個頂點，搜尋就是 <strong>在這張圖上走路</strong>：從某個地方開始，看目前這個點的鄰居，跳到離查詢更近的那一個，一直到沒有 鄰居比現在更近為止。圖上的邊是那個索引真的建出來的邊，紅色箭頭是它真的走過的路；橘色是 最底層同時活著的候選名單，青色是最後回傳的答案，整段走完只算了 140 個點裡的 36 次距離。 剩下那些藍色的點從頭到尾沒被碰過——而「沒碰過」正是索引唯一的用途。</p>
+<p>整段搜尋就是 <code>hnsw.py</code> 裡的這幾行——notebook import 的也是同一份檔案，所以這篇文章裡每個 數字都是從這幾行跑出來的：</p>
+<pre><code>def search(self, q, k=10, ef=50, clamp=True):
+    &quot;&quot;&quot;Descend the express lanes with ef=1, then explore the bottom layer.&quot;&quot;&quot;
+    ep = [self.entry]
+    for l in range(self.levels[self.entry], 0, -1):
+        ep = [self._search_layer(q, ep, 1, l)[0][1]]
+    found = self._search_layer(q, ep, max(ef, k) if clamp else ef, 0)
+    alive = [(d, i) for d, i in found if i not in self.deleted]
+    return [i for _, i in sorted(alive)[:k]]</code></pre>
+<p>兩個迴圈加一個過濾。第一個迴圈是在上層往下走，而且貪婪得很徹底：<code>ef = 1</code>，只留目前看過最近的 那一個，沒有鄰居更近就掉一層。第二個呼叫是<strong>整支程式裡唯一出現 <code>ef</code> 的地方</strong>，這就是為什麼它 是查詢期唯一的旋鈕。最後一行把被刪掉的點濾掉——那件事後面有一整節。</p>
 <p>讓這段走路能成立的有三件事，三件都能量。</p>
 <h2>分層</h2>
 <p>圖上那三格是同一批點的三張圖。每個點在插入的時候丟一次骰子決定自己爬多高，用的是幾何分布： 再往上一層的機率是 <code>1/M</code>。所以第 0 層放全部的點，第 1 層大概只剩十二分之一，第 2 層再十二 分之一：</p>
@@ -41,9 +51,49 @@ li     { margin: .3em 0; }
  1      260    0.087      250.0
  2       21    0.007       20.8
  3        5    0.002        1.7</code></pre>
+<pre><code>self.ml = 1.0 / math.log(M)                  # so E[level] = 1 / ln(M)
+
+def _random_level(self):
+    return int(-math.log(max(self.rng.random(), 1e-12)) * self.ml)
+
+def add(self, vec):
+    level = self._random_level()             # drawn once, kept forever
+    self.levels.append(level)
+    while len(self.graph) &lt;= level:
+        self.graph.append({})                # a brand new top layer
+    for l in range(level + 1):
+        self.graph[l][idx] = []              # exists on every layer &lt;= level
+    ...
+    if level &gt; self.levels[self.entry]:
+        self.entry = idx                     # ...and becomes the entry point</code></pre>
 <p>覺得眼熟是應該的：這就是 skip list（Day 31），只是把 linked list 換成圖。上面那幾層是快速 道路，先用幾步把空間跨過去，再下來看細節。搜尋從最上層那一個入口點進去，上面全程只留一個 候選，走不動了就掉一層。</p>
 <h2>ef：唯一一個上線之後還能轉的旋鈕</h2>
-<p>到了最底層，走路就不再只留一個候選，而是<strong>同時留 <code>ef</code> 個</strong>，把它們的鄰居全部算過再決定。 召回的故事全在這個數字上：</p>
+<p>到了最底層，走路就不再只留一個候選，而是<strong>同時留 <code>ef</code> 個</strong>，把它們的鄰居全部算過再決定。 這個函式是整個索引裡每個部分都在呼叫的那一個——連插入也是用它，只是把 <code>ef</code> 換成 <code>ef_construction</code>：</p>
+<pre><code>def _search_layer(self, q, entry_points, ef, layer):
+    &quot;&quot;&quot;The one routine everything else calls: a best-first walk on one graph.&quot;&quot;&quot;
+    visited = set(entry_points)
+    dists = self._d(q, list(entry_points))
+    candidates = [(float(d), i) for d, i in zip(dists, entry_points)]
+    heapq.heapify(candidates)                    # nearest first
+    best = [(-float(d), i) for d, i in zip(dists, entry_points)]
+    heapq.heapify(best)                          # furthest first, size &lt;= ef
+    while len(best) &gt; ef:
+        heapq.heappop(best)
+    while candidates:
+        d, c = heapq.heappop(candidates)
+        if best and d &gt; -best[0][0] and len(best) &gt;= ef:
+            break                                # nothing closer can follow
+        fresh = [n for n in self.graph[layer][c] if n not in visited]
+        visited.update(fresh)
+        for dn, n in zip(self._d(q, fresh), fresh):
+            dn = float(dn)
+            if len(best) &lt; ef or dn &lt; -best[0][0]:
+                heapq.heappush(candidates, (dn, n))
+                heapq.heappush(best, (-dn, n))
+                if len(best) &gt; ef:
+                    heapq.heappop(best)
+    return [(-d, i) for d, i in best]            # (distance, id)</code></pre>
+<p>兩個 heap：<code>candidates</code> 是還沒展開的點（最近的先出來），<code>best</code> 是目前的答案（最遠的先出來， 這樣要丟掉最爛的那個是 O(1)）。<code>ef</code> 就是 <code>best</code> 的大小，而它出現三次——當上限、當「這個鄰居 值不值得排隊」的比較、以及第 13 行的<strong>停止條件</strong>：當最近的待展開候選已經比目前最差的答案還遠， 後面就不可能再有更好的，走路就結束了。召回的故事全在這個數字上：</p>
 <pre><code>ef    距離計算    佔語料     recall@10
 10         319     10.6%       0.629
 25         567     18.9%       0.849
@@ -53,7 +103,20 @@ li     { margin: .3em 0; }
 <img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2066%20-%20hnsw/imgs/day66_1.png">
 <p>前面陡、後面平。但真正重要的不是曲線的形狀，而是 <strong><code>ef</code> 可以逐查詢改，不用重建任何東西</strong>。 HNSW 索引的其他設定在建好的那一刻就凍住了，只有這個數字是線上服務拿延遲換召回的手段。</p>
 <h2>我沒料到的一段：分層其實沒有貢獻</h2>
-<p>HNSW 的 H 是 hierarchical。所以我把階層拆掉——只留最底層那張圖，先用同一個入口點搜，再改成 隨便挑一個點當起點：</p>
+<p>HNSW 的 H 是 hierarchical。所以我把階層拆掉——只留最底層那張圖，先用同一個入口點搜，再改成隨便挑一個點當起點， 也就是把上面那個函式直接用 <code>layer=0</code> 叫三次：</p>
+<pre><code>index.dist_calls = 0
+found = np.array([index.search(q, k, ef) for q in queries])      # normal
+
+index.dist_calls, flat = 0, []
+for q in queries:
+    got = index._search_layer(q, [index.entry], max(ef, k), 0)   # layer 0 only
+    flat.append([i for _, i in sorted(got)[:k]])
+
+index.dist_calls, flat = 0, []
+for q in queries:
+    start = int(rng.integers(0, len(index.data)))                # start anywhere
+    got = index._search_layer(q, [start], max(ef, k), 0)
+    flat.append([i for _, i in sorted(got)[:k]])</code></pre>
 <pre><code>有快速道路                     908 次距離計算   recall 0.947
 只剩最底層、同一個入口點       886 次距離計算   recall 0.947
 只剩最底層、隨機入口點         886 次距離計算   recall 0.947</code></pre>
@@ -62,16 +125,49 @@ li     { margin: .3em 0; }
 <p>這不是我寫壞了，這是在重現一個已發表的結果（Munyampirwa、Lakshman、Coleman，ECIR 2026）： 他們量不到階層在高維資料上帶來任何好處，而且把階層拿掉之後，在一億個向量的規模上<strong>建置 時的記憶體尖峰少了 38–39%</strong>。他們給的解釋是 <strong>hub highway</strong>：在高維空間裡，少數幾個點會 出現在幾乎所有人的鄰居名單裡，所以最底層那張圖<strong>本來就已經有</strong>階層想提供的長程邊了。更早 的研究則發現，分層只有在大約 32 維以下才有幫助——也就是在沒有人實際會用的維度以下。</p>
 <p>我還是把分層留在程式碼裡，因為 hnswlib、FAISS、Qdrant、pgvector 出貨的都是這個版本，而且 這個結果新到函式庫還沒跟上。但它是一個很好的提醒：<strong>一個有名的演算法裡最有名的那部分， 不一定就是真的在做事的那部分。</strong></p>
 <h2>M：價錢在這裡</h2>
-<p><code>M</code> 是每個點保留幾個鄰居（最底層放 <code>2M</code> 個，因為那一層的邊最重要）。</p>
+<p><code>M</code> 是每個點保留幾個鄰居（最底層放 <code>2M</code> 個，因為那一層的邊最重要）。它在查詢期完全不出現， 錢全花在建置與儲存上：</p>
+<pre><code>self.M  = M                 # neighbours per point on layers &gt;= 1
+self.M0 = 2 * M             # ...and twice as many on the bottom layer
+
+def bytes_per_point(self, dtype_bytes=4):
+    vec = self.dim * dtype_bytes
+    links = self.edges() / max(len(self.data), 1) * 4      # int32 ids
+    return {&#x27;vector_bytes&#x27;: vec, &#x27;link_bytes&#x27;: links, &#x27;total&#x27;: vec + links}</code></pre>
 <pre><code>M     邊/點    連結位元組   相對於向量   recall@10
  6     13.1          52        0.27x       0.936
 12     24.9         100        0.52x       0.996
 20     40.9         164        0.85x       0.999</code></pre>
 <img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2066%20-%20hnsw/imgs/day66_3.png">
 <p>召回馬上就飽和了，記憶體沒有：<code>M = 20</code> 的時候，圖本身跟它索引的那些向量一樣貴；而建置 （每插入一個點都要跑一次 <code>ef_construction</code> 規模的搜尋）也隨著 <code>M</code> 一路變慢。所以要問的 從來不是「最好的 M 是多少」，而是<strong>「達到我要的召回所需的最小 M」</strong>——而答案取決於你得 自己量的資料，不是 README 上的預設值。</p>
-<p>插入的過程裡還藏著第二個決定，把它關掉之後我最意外。新的點收集到一堆候選之後，要留下哪 <code>M</code> 個？直覺的答案——留最近的那幾個——是錯的。在十二個群集的語料上這樣做，召回只有 0.754， 因為一個點最近的鄰居全都在自己的群集裡，於是<strong>所有離開群集的邊就這樣安靜地消失了</strong>，貪婪 走路被關在裡面出不來。真正的規則是：一個候選只有在「離新點比離任何已經選上的鄰居都近」時 才留下，這樣長程邊才活得下來——召回 0.799，代價是比較慢的插入（每個候選都要再跟已經選上的 那些比一次）。</p>
+<p>插入的過程裡還藏著第二個決定，把它關掉之後我最意外。新的點收集到一堆候選之後，要留下哪 <code>M</code> 個？直覺的答案——留最近的那幾個——是錯的。在十二個群集的語料上這樣做，召回只有 0.754， 因為一個點最近的鄰居全都在自己的群集裡，於是<strong>所有離開群集的邊就這樣安靜地消失了</strong>，貪婪 走路被關在裡面出不來。真正的規則就是底下那個 <code>if kept:</code> 區塊：</p>
+<pre><code>def _select(self, q, candidates, m):
+    ordered = sorted(candidates)
+    if not self.heuristic:
+        return [i for _, i in ordered[:m]]       # plain nearest-m
+    kept = []
+    for d, i in ordered:
+        if len(kept) &gt;= m:
+            break
+        if kept:
+            to_kept = self._metric(self._store[i], self._store[kept])
+            if d &gt;= float(to_kept.min()):
+                continue        # closer to a kept point than to the new one
+        kept.append(i)          # a direction nobody else covers
+    return kept</code></pre>
+<p>一個候選只有在「離新點比離任何已經選上的鄰居都近」時才留下，這樣長程邊才活得下來——召回 0.799，代價是比較慢的插入（每個候選都要再跟已經選上的那些比一次）。</p>
 <h2>刪除其實不是刪除</h2>
 <p>要正確地把一個點從圖索引裡拿掉，得去修<strong>每一個指向它的鄰居名單</strong>。沒有人在線上做這件事。 所以刪除是一個<strong>墓碑</strong>：點留在圖裡當踏腳石，只是從結果裡被濾掉。</p>
+<pre><code>def delete(self, ids):
+    &quot;&quot;&quot;Deletion is a tombstone: the point stays in the graph as a stepping
+    stone, and only disappears from the results.&quot;&quot;&quot;
+    self.deleted.update(int(i) for i in ids)
+
+# ...and in search(), one line later:
+alive = [(d, i) for d, i in found if i not in self.deleted]
+
+# there is no repair - a &quot;compaction&quot; is simply a new graph
+survivors = [v for i, v in enumerate(points) if i not in deleted]
+fresh = HNSW(dim, M=M, ef_construction=ef_c).build(survivors)</code></pre>
 <pre><code>狀態                   recall@10   距離計算/查詢   花在已刪除的點上
 刪掉 10%                   0.985             757            10.2%
 刪掉 30%                   0.974             757            29.8%
@@ -91,6 +187,16 @@ li     { margin: .3em 0; }
 <p><strong>向量沒正規化就用內積。</strong> 把四分之一的語料乘以 3，對照真正的 cosine 答案，召回剩 0.250， 而且前十名<strong>全部</strong>來自被放大的那一群。索引沒壞，它只是在回答另一個問題。</p>
 <p><strong>拿索引自己當答案來評分。</strong> 對照索引自己的輸出，召回永遠是 1.000；對照暴力搜尋是 0.947。 評估近似索引一定要有一個不近似的對照組，也就是手上要留一小份精確的 ground truth。</p>
 <p><strong>從來不重整。</strong> 見上一節。</p>
+<pre><code># 1. ef below k - fewer than k results can even exist
+found = self._search_layer(q, ep, max(ef, k) if clamp else ef, 0)
+
+# 2. inner product on vectors that were never normalised
+scaled = vectors * np.where(group, 3.0, 1.0)[:, None]
+ix = HNSW(dim, metric=&#x27;dot&#x27;).build(scaled)
+
+# 3. ground truth produced by the index it is grading
+gold = np.array([ix.search(q, k, ef) for q in queries])     # always 1.000
+gold = brute_force(points, queries, k)                      # the honest one</code></pre>
 <p>四個都不會丟例外，四個都會回給你一串看起來很合理的文件。唯一會發現的方法，是拿一個精確的 東西去量召回。</p>
 <h2>同樣三個數字，四種拼法</h2>
 <pre><code>import hnswlib

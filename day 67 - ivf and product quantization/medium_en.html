@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>IVF and product quantization: two separate decisions, and the half that makes it a database</title>
+<style>
+body   { max-width: 46rem; margin: 3rem auto; padding: 0 1.5rem;
+         font-family: Georgia, 'Times New Roman', serif; font-size: 20px;
+         line-height: 1.7; color: #191919; background: #fff; }
+h1     { font-size: 2.1em; line-height: 1.2; margin: 0 0 .6em; }
+h2     { font-size: 1.5em; line-height: 1.3; margin: 1.8em 0 .4em; }
+h3     { font-size: 1.2em; margin: 1.5em 0 .3em; }
+p      { margin: 0 0 1.2em; }
+a      { color: #191919; }
+img    { max-width: 100%; display: block; margin: 1.6em auto; }
+pre    { background: #f2f2f2; border-radius: 4px; padding: 1em 1.2em;
+         overflow-x: auto; font-size: 15px; line-height: 1.5;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; }
+code   { background: #f2f2f2; padding: .1em .35em; border-radius: 3px;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; font-size: .85em; }
+pre code { background: none; padding: 0; font-size: inherit; }
+blockquote { border-left: 3px solid #191919; margin: 0 0 1.2em; padding-left: 1.2em;
+             font-style: italic; }
+hr     { border: none; border-top: 1px solid #ddd; margin: 2.5em 0; }
+li     { margin: .3em 0; }
+</style>
+</head>
+<body>
+<h1>IVF and product quantization: two separate decisions, and the half that makes it a database</h1>
+<p>Code: <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2067%20-%20ivf%20and%20product%20quantization">day 67 on GitHub</a></p>
+<p><em>100 Days of Python - day 67</em></p>
+<p>Fifty thousand vectors, 64 dimensions, two hundred queries. A brute-force search reads all fifty thousand and is right by definition. An inverted file reads <strong>3,071</strong> of them and gets 0.948 of the same answers. Compress those vectors from 256 bytes to <strong>8</strong> and the index fits in a fourteenth of the memory - but recall collapses to 0.403, and the only thing that brings it back is a hundred exact dot products at the very end.</p>
+<p>Those are two completely separate decisions, and the whole first half of this article is about not confusing them: <strong>where to look</strong>, and <strong>how much of each vector to keep</strong>.</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2067%20-%20ivf%20and%20product%20quantization/imgs/day67_0.png">
+<p><a href="https://medium.com/100-days-of-python">Day 66</a> built the other family - a proximity graph that walks to the answer. This family cuts the space up instead.</p>
+<h2>Where to look</h2>
+<p>k-means over the corpus gives <code>nlist</code> centroids. Every vector is filed under its nearest one, and the index is literally that: a list of ids per cell.</p>
+<pre><code>def add(self, points):
+    self.assign = self._nearest_cell(points)      # one cell per vector
+    order = np.argsort(self.assign, kind=&#x27;stable&#x27;)
+    starts = np.searchsorted(self.assign[order], np.arange(self.nlist + 1))
+    self.lists = [order[starts[j]:starts[j + 1]] for j in range(self.nlist)]
+
+def probe_order(self, q):
+    &quot;&quot;&quot;Which cells to look in, nearest centroid first.&quot;&quot;&quot;
+    d = -2 * q @ self.centroids.T + (self.centroids ** 2).sum(1)
+    return np.argsort(d)</code></pre>
+<p>A query sorts the centroids and opens the nearest <code>nprobe</code> of them. That is the only query-time knob, and it behaves exactly like <code>ef</code> did in a graph index:</p>
+<pre><code>nprobe   scanned   fraction   recall@10
+     1       207      0.41%       0.674
+     2       390      0.78%       0.769
+     4       766      1.53%       0.849
+     8     1,531      3.06%       0.899
+    16     3,071      6.14%       0.948
+    32     6,206     12.41%       0.980</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2067%20-%20ivf%20and%20product%20quantization/imgs/day67_1.png">
+<p>One detail that does not appear in any tutorial: the 256 cells hold 195 vectors on average, but the biggest holds 355 and the smallest 68. <strong>nprobe is a fixed number of cells, not a fixed amount of work</strong>, and that 1.8x imbalance is the good case - it gets worse further down this article.</p>
+<h2>How much of each vector to keep</h2>
+<p>Product quantization cuts a vector into <code>m</code> slices and runs a <em>separate</em> k-means on each slice. Eight slices of eight dimensions, 256 centroids each, and a 64-dimensional vector becomes eight bytes: one centroid number per slice.</p>
+<pre><code>def train(self, x, iters=10, sample=20_000):
+    self.dsub = d // self.m                  # 64 dims -&gt; 8 slices of 8
+    for j in range(self.m):
+        sub = x[:, j * self.dsub:(j + 1) * self.dsub]
+        self.codebooks[j], _ = kmeans(sub, self.ksub, iters=iters,
+                                      seed=self.seed + j)
+
+# and in IVFPQ.build, what gets encoded is not the vector but the residual:
+base = self._rot(points)
+base = base - self._rot(self.ivf.centroids)[self.ivf.assign]</code></pre>
+<p>That last line is the part worth staring at. What gets quantized is the <strong>residual</strong> - the vector minus its cell centre. The data is already centred, so one set of codebooks serves every cell and the same eight bytes describe a smaller spread:</p>
+<pre><code>                           reconstruction error   recall@10
+quantizing the vector                    0.5492       0.330
+quantizing the residual                  0.4516       0.403</code></pre>
+<p>At query time nothing is ever decompressed. The query builds one table of distances from each of its own slices to each codebook entry, and after that every vector in the list costs eight table lookups:</p>
+<pre><code>def adc_table(self, q):
+    &quot;&quot;&quot;One (m x ksub) table per query: the distance from each piece of the
+    query to each entry of that piece&#x27;s codebook.  After this the scan is
+    m table lookups per vector - no vector arithmetic at all.&quot;&quot;&quot;
+    for j in range(self.m):
+        qs = q[j * self.dsub:(j + 1) * self.dsub]
+        t[j] = ((self.codebooks[j] - qs) ** 2).sum(1)
+    return t
+
+table = self.pq.adc_table(qc)
+codes = self.codes[ids]
+for j in range(self.pq.m):
+    d += table[j][codes[:, j]]            # one table lookup per piece</code></pre>
+<h2>The number that surprised me</h2>
+<p>Here is IVF-Flat and IVF-PQ over the same nprobe range, same cells, same everything:</p>
+<pre><code>nprobe    IVF-Flat   IVF-PQ (8 bytes)
+     4       0.849              0.397
+    16       0.948              0.403
+    32       0.980              0.401</code></pre>
+<p>Eight times the work buys the compressed index <strong>0.004</strong> of recall. The lesson is worth spelling out because turning nprobe up is the most common reaction to a disappointing recall number: <strong>once quantization error dominates, probing more cells just finds more candidates to rank wrongly.</strong></p>
+<p>The knob that does move is the shortlist:</p>
+<pre><code>if rescore:
+    short = ids[np.argsort(dists)[:rescore]]   # the PQ shortlist
+    exact = points[short] @ q                  # the raw vectors, once
+    return short[np.argsort(-exact)[:k]]</code></pre>
+<pre><code>shortlist rescored   recall@10
+                 0       0.403
+                20       0.573
+                50       0.785
+               100       0.891
+               200       0.931</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2067%20-%20ivf%20and%20product%20quantization/imgs/day67_2.png">
+<p>A hundred exact dot products - 0.2% of the corpus - take recall from 0.403 to 0.891. It is Day 65&#x27;s rule wearing a different hat: search with the cheap representation, decide with the expensive one. It also quietly destroys the memory argument, because <strong>the raw vectors have to still exist somewhere</strong>. Keep them in RAM and the compression bought nothing; put them on SSD and every query ends in a few hundred random reads. That tension is the entire design brief of the disk-resident indexes like DiskANN.</p>
+<h2>How many bytes is a vector worth</h2>
+<pre><code>codes        bytes   vs float32   recall@10 (nprobe 16)
+m = 4            4          64x       0.275
+m = 8            8          32x       0.403
+m = 16          16          16x       0.624
+m = 32          32           8x       0.836</code></pre>
+<p>Scalar quantization belongs next to that, but only if it is measured the same way. Here are all three with no index at all - every vector, every query:</p>
+<pre><code>representation                          bytes   recall@10 (exhaustive)
+float32                                   256                    1.000
+int8, one scale for the corpus (SQ)        64                    0.972
+PQ, 8 codebooks                             8                    0.311</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2067%20-%20ivf%20and%20product%20quantization/imgs/day67_3.png">
+<p>That second table is Day 65&#x27;s scalar quantization, and it is in here because it shows what PQ is actually doing. SQ keeps every dimension and rounds it: a quarter of the memory and almost none of the ranking. PQ throws the dimensions away and keeps a codebook index per slice - eight times smaller again, and that is where the recall went. They are not competitors: <strong>SQ is for when memory is annoying, PQ is for when memory is the binding constraint.</strong></p>
+<p>One more free-ish win. PQ spends the same number of bits on every slice, but this corpus (like any real embedding set) does not spread its variance evenly - the fattest slice holds 32.8% of it and the thinnest 6.3%. Rotate the space first and that evens out:</p>
+<pre><code>rotation                   fattest   thinnest   recall@10
+none (axis aligned)          32.8%       6.3%       0.403
+a random rotation            13.5%      11.4%       0.429
+PCA + balanced dealing       13.7%      12.1%       0.432</code></pre>
+<p>That is OPQ in one table, for one matrix multiply per query. Note that a <em>random</em> rotation gets most of it, and note that this is a measurement, not a law: on a corpus that is already balanced it does nothing at all.</p>
+<h2>And now the half that actually matters</h2>
+<p>Everything above is an index. A vector database is an index plus the answers to three questions, and the first one is a <code>WHERE</code> clause.</p>
+<pre><code># post-filter: search, then drop what the WHERE clause forbids
+got = ivf.search(q, k, nprobe=nprobe)
+kept = [i for i in got if allowed[i]]          # may be shorter than k
+
+# pre-filter: restrict the scan inside the cells it opens anyway
+ids = self.candidates(q, nprobe)
+ids = ids[allowed[ids]]                        # the bitmap
+
+# or just do it exactly - it is only s * N dot products
+ids = np.flatnonzero(allowed)
+scan = [ids[np.argsort(-(points[ids] @ q))[:k]] for q in queries]</code></pre>
+<pre><code>allowed   method                      scanned   short   recall@10
+     1%   post-filter                   3,071    100%       0.013
+     1%   oversample x100               3,071     48%       0.503
+     1%   pre-filter (bitmap)              31      0%       0.503
+     1%   just scan the allowed set       509      0%       1.000
+    10%   pre-filter (bitmap)             312      0%       0.804
+    10%   just scan the allowed set     5,080      0%       1.000
+    50%   pre-filter (bitmap)           1,540      0%       0.919
+    50%   just scan the allowed set    25,086      0%       1.000</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2067%20-%20ivf%20and%20product%20quantization/imgs/day67_4.png">
+<p>Read the 1% block slowly. Post-filtering returns 1.3% of what the query wanted, and <strong>every single query comes back with fewer than ten results</strong> - silently, because there is no error to raise. And then the last row: scanning the allowed 509 vectors by brute force is exact <em>and</em> reads fewer vectors than the index would have. <strong>Under some selectivity the correct thing to do with your index is not to use it.</strong> By 50% the ordering has reversed. The crossover is precisely what a query planner needs to know, and almost no vector database will tell you where it is.</p>
+<p>Random filters are the easy case, too. When the allowed rows are 2% of the corpus but sit together in a few clusters - one customer, one language, one month - pre-filtering inside the probed cells gives recall 0.212 and 6% of queries return nothing at all, because the cells the query wants to open and the cells the filter allows are not the same cells.</p>
+<h2>The data keeps moving after you built it</h2>
+<p>Deleting is the easy one, and it is where this family beats a graph:</p>
+<pre><code>deleting 10%                                     scanned   recall@10
+index untouched (deleted rows still returned)      3,071       0.868
+tombstones filtered at query time                  2,764       0.943
+rebuilt on the survivors                           2,727       0.943</code></pre>
+<p>A tombstone in an inverted list is a skipped row; in a proximity graph the dead point is still a stepping stone every walk has to pay for. So what does a rebuild actually buy? This:</p>
+<pre><code>merged = np.vstack([points, extra[&#x27;points&#x27;]])
+grown = IVF(nlist=nlist, seed=0)
+grown.centroids = base.centroids               # no retraining
+grown.add(merged)</code></pre>
+<pre><code>                          retrained on all of it   same old centroids
+biggest list                                 591                  697
+imbalance (max / mean)                      2.42                 2.85
+recall on the new region                   0.988                0.743
+vectors scanned                            4,124                4,485</code></pre>
+<p>(The left column is an index retrained on all 62,500 vectors, so both columns describe the same data.)</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2067%20-%20ivf%20and%20product%20quantization/imgs/day67_5.png">
+<p>Twelve thousand five hundred new vectors from clusters the centroids have never seen. They do not spread themselves across the old cells - they pile into whichever ones happened to be nearest, and queries that land there <strong>scan more and find less</strong>. Nothing errors, nothing logs. The centroids are a model of the data as it was on the day they were trained, and that is what a vector database means by compaction or &quot;index rebuild&quot;.</p>
+<p>The same fragility shows up at build time. These are three indexes over the same data with the same nprobe, differing only in how many points the k-means saw:</p>
+<pre><code>training sample   per centroid   imbalance   recall@10
+          1,000            3.9        5.98       0.793
+          5,000           19.5        2.57       0.836
+         50,000          195.3        1.38       0.940</code></pre>
+<p>FAISS prints a warning about exactly this ratio. It is one of the few warnings worth reading.</p>
+<h2>Two ways this fails without telling you</h2>
+<p><strong>Grading the compressed index against the uncompressed one.</strong> IVF-PQ scores 0.403 against brute force and 0.414 against IVF-Flat - which is itself only 0.948. Two approximations in a row, and the second one is invisible unless you kept an exact baseline.</p>
+<p><strong>Codebooks trained on vectors whose lengths vary.</strong> Scale a quarter of the corpus by three and recall falls from 0.403 to 0.254 - yet <em>none</em> of the results come from the scaled group. The damage is not that the long vectors won. k-means minimises squared error, so the long vectors captured the codebooks and everything else is now described badly. Day 65 had the mirror image of this bug: with a dot product the long vectors win the ranking instead. Same missing normalisation, opposite symptom.</p>
+<h2>The same three decisions, in five products</h2>
+<pre><code># FAISS
+index = faiss.index_factory(d, &quot;IVF256,PQ8&quot;);  index.nprobe = 16
+faiss.IndexRefineFlat(index)                      # the rescore above
+
+# Milvus
+index_params = {&quot;index_type&quot;: &quot;IVF_PQ&quot;, &quot;params&quot;: {&quot;nlist&quot;: 256, &quot;m&quot;: 8, &quot;nbits&quot;: 8}}
+search_params = {&quot;params&quot;: {&quot;nprobe&quot;: 16}}
+client.search(..., filter=&#x27;tenant == &quot;acme&quot;&#x27;)
+
+# pgvector
+CREATE INDEX ON docs USING ivfflat (v vector_cosine_ops) WITH (lists = 256);
+SET ivfflat.probes = 16;        -- and ANALYZE, or the planner may ignore it
+
+# Qdrant
+quantization_config = {&quot;product&quot;: {&quot;compression&quot;: &quot;x16&quot;}}
+search_params = {&quot;quantization&quot;: {&quot;rescore&quot;: True, &quot;oversampling&quot;: 2.0}}
+
+# Chroma / Pinecone
+collection.query(query_embeddings=..., n_results=10, where={&quot;tenant&quot;: &quot;acme&quot;})
+index.query(vector=..., top_k=10, filter={&quot;tenant&quot;: &quot;acme&quot;}, namespace=&quot;acme&quot;)</code></pre>
+<p>Every one of those is <code>nlist</code>, <code>nprobe</code>, and how many bytes a vector is worth - plus a decision about rescoring, which Qdrant is unusually honest about putting in the API. If you are choosing: embedded and small, Chroma; self-hosted and sharded, Milvus or Qdrant; managed, Pinecone; already running Postgres, pgvector before anything else. The difference between them is not the ANN algorithm, because they all implement these same two or three. It is filtered search, deletes and rebuilds, freshness, and who gets paged.</p>
+<p>The runnable module, the notebook and an interactive page that animates all of this are in the repo: <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2067%20-%20ivf%20and%20product%20quantization">day 67 on GitHub</a></p>
+</body>
+</html>

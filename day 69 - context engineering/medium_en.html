@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Context engineering: write, select, compress, isolate</title>
+<style>
+body   { max-width: 46rem; margin: 3rem auto; padding: 0 1.5rem;
+         font-family: Georgia, 'Times New Roman', serif; font-size: 20px;
+         line-height: 1.7; color: #191919; background: #fff; }
+h1     { font-size: 2.1em; line-height: 1.2; margin: 0 0 .6em; }
+h2     { font-size: 1.5em; line-height: 1.3; margin: 1.8em 0 .4em; }
+h3     { font-size: 1.2em; margin: 1.5em 0 .3em; }
+p      { margin: 0 0 1.2em; }
+a      { color: #191919; }
+img    { max-width: 100%; display: block; margin: 1.6em auto; }
+pre    { background: #f2f2f2; border-radius: 4px; padding: 1em 1.2em;
+         overflow-x: auto; font-size: 15px; line-height: 1.5;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; }
+code   { background: #f2f2f2; padding: .1em .35em; border-radius: 3px;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; font-size: .85em; }
+pre code { background: none; padding: 0; font-size: inherit; }
+blockquote { border-left: 3px solid #191919; margin: 0 0 1.2em; padding-left: 1.2em;
+             font-style: italic; }
+hr     { border: none; border-top: 1px solid #ddd; margin: 2.5em 0; }
+li     { margin: .3em 0; }
+</style>
+</head>
+<body>
+<h1>Context engineering: write, select, compress, isolate</h1>
+<p>Code: <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2069%20-%20context%20engineering">day 69 on GitHub</a></p>
+<p><em>100 Days of Python - day 69</em></p>
+<p>Sixty turns into an agent session, the context window holds 57,180 tokens. <strong>68% of them are tool output</strong> that nobody will ever read again. The system prompt - the part everyone argues about - is 2.4%.</p>
+<p>That ratio is the whole subject. A long-running agent does not fail because the model is bad; it fails because the window fills with the transcript of what it already did, the one line that mattered gets summarised away, and every compaction throws the prefix cache out with it.</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2069%20-%20context%20engineering/imgs/day69_overview.png">
+<p>Four things you can do about it, and this article measures them separately: <strong>compress</strong> what is merely old, <strong>write</strong> what must survive to a file, <strong>select</strong> only what this turn needs, and <strong>isolate</strong> what the parent never needed to see.</p>
+<h2>Where the window goes</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2069%20-%20context%20engineering/imgs/day69_1.png">
+<pre><code>part                tokens   share
+tool_result         38,913   68.1%
+user                 5,693   10.0%
+assistant            5,495    9.6%
+tool_call            3,079    5.4%
+tool definitions     2,600    4.5%
+system prompt        1,400    2.4%</code></pre>
+<p>The trigger number people quote comes from the same arithmetic: with a 200,000-token window and 13,000 reserved for the reply and the next few tool calls, compaction has to fire at <strong>187,000</strong> - not when the window is full, but 13,000 tokens before it.</p>
+<h2>Compaction is a pipeline, and the order is the design</h2>
+<pre><code>def run_pipeline(items, turn, budget, layers=LAYERS, **kw):
+    &quot;&quot;&quot;Cheapest first, and stop as soon as it fits.&quot;&quot;&quot;
+    rows, cur = [], list(items)
+    for name, fn in layers:
+        before = total_tokens(cur)
+        if before &lt;= budget:
+            rows.append({&#x27;layer&#x27;: name, &#x27;ran&#x27;: False, &#x27;before&#x27;: before,
+                         &#x27;after&#x27;: before, &#x27;saved&#x27;: 0})
+            continue
+        cur, saved = fn(cur, turn, **kw)
+        rows.append({&#x27;layer&#x27;: name, &#x27;ran&#x27;: True, &#x27;before&#x27;: before,
+                     &#x27;after&#x27;: total_tokens(cur), &#x27;saved&#x27;: saved})
+    return cur, rows</code></pre>
+<pre><code>layer                     ran     before    after    saved
+trim tool output          yes     57,180   45,987   11,193
+time-depth snip           yes     45,987   32,074   13,913
+micro-compact             no-op   32,074   32,074        0
+context collapse          no-op   32,074   32,074        0
+semantic auto-compact     no-op   32,074   32,074        0</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2069%20-%20context%20engineering/imgs/day69_0.png">
+<p>Two layers ran; three did not. That is not luck, it is the ordering: <strong>the layers are sorted by what they cost, and the moment the context fits, each one below is a model call you did not make and a cache you did not throw away.</strong> Neither of the two that ran calls a model or asks anybody what matters - they cap tool output and squeeze older tool output harder. Only the last layer summarises, and only the last layer can lose something nobody notices. The cheapest way to keep a summary honest is to never need one.</p>
+<p>Layer three deserves a sentence of its own, because it is the one people skip. <strong>micro-compact is not a summary, it is defragmentation</strong>: it clears the bodies of old tool results in place, with no API call. In this module every in-place edit still breaks the cached prefix at the item it touched - what a real harness adds is an explicit cache-edit path so the provider can keep the rest. Which brings us to the bill.</p>
+<h2>The bill nobody puts in the slide</h2>
+<pre><code>def prefill_cost(prev_items, items, cached=True):
+    &quot;&quot;&quot;A provider caches a *prefix*: the longest run of items identical to
+    last time, from the beginning.&quot;&quot;&quot;
+    if not cached:
+        return total_tokens(items)
+    shared = 0
+    for a, b in zip(prev_items, items):
+        if a[&#x27;kind&#x27;] == b[&#x27;kind&#x27;] and a[&#x27;tokens&#x27;] == b[&#x27;tokens&#x27;] and a[&#x27;text&#x27;] == b[&#x27;text&#x27;]:
+            shared += a[&#x27;tokens&#x27;]
+        else:
+            break
+    return total_tokens(items) - shared</code></pre>
+<pre><code>strategy                          prefill    peak window    final
+append only, never compact         57,180         57,180   57,180
+rewrite the prefix every turn     171,201         39,997   32,074
+compact once, then append         112,214         39,997   35,561</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2069%20-%20context%20engineering/imgs/day69_3.png">
+<p>Appending and never compacting costs each token exactly one prefill, because the cached prefix covers everything before it. The price is the peak: 57,180 tokens in the window at the end.</p>
+<p>Compacting holds the window at 39,997 <strong>and triples the prefill</strong>, because every edit to the front of the context invalidates the cache behind it. Saving tokens and keeping the cache are the same trade-off seen from two sides - Day 57 built that cache, Day 64 priced the prefill, and this is where the bill arrives.</p>
+<p>The middle row is the practical answer: compact only when the budget is actually breached, then go back to appending. Same peak window, 34% less prefill, for one line of bookkeeping. <strong>Do not rewrite the prefix on a schedule.</strong></p>
+<h2>What a summary actually loses</h2>
+<p>The corpus has 24 planted facts - a decision, a path, a number someone gave in passing - and every one of them is needed again later. So &quot;did this survive compaction&quot; has an answer instead of being a matter of taste.</p>
+<pre><code>round   tokens   facts kept   if told which lines are rules
+    1    8,254        58.3%                            100%
+    2    4,340        41.7%                            100%
+    3    4,060        33.3%                            100%
+    4    4,060        16.7%                            100%
+    5    4,060         8.3%                            100%</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2069%20-%20context%20engineering/imgs/day69_2.png">
+<p>A generic &quot;summarise the conversation so far&quot; keeps 58% of them after one round and 8% after five. <strong>Nothing errors.</strong> The summary reads beautifully - it just no longer contains the timeout the customer agreed to.</p>
+<p>The right column is the same pipeline with one change: the summariser is told which lines are decisions, rules and numbers, and that those are not prose to be compressed. <strong>Type-aware compaction is not a better model, it is a schema.</strong></p>
+<p>Be clear about what that table is, though: the summariser here is a coin flip with a fixed survival chance per fact per round, and the type-aware column is 100% <em>by construction</em>. What is measured is not the level but the <strong>shape</strong> - the loss compounds, because round two summarises round one&#x27;s summary - and what follows from it is an argument for a schema, not a percentage.</p>
+<h2>Write it down instead</h2>
+<pre><code>def extract(self, items):
+    &quot;&quot;&quot;pull a durable fact out of the conversation&quot;&quot;&quot;
+
+def consolidate(self, facts):
+    &quot;&quot;&quot;merge what is really the same fact, and leave a pointer behind&quot;&quot;&quot;
+    for name, f in merged.items():          # where did the old file go
+        for fid in f[&#x27;ids&#x27;]:
+            self.pointers[&#x27;fact-%02d&#x27; % fid] = name
+
+def read(self, fact_id):
+    &quot;&quot;&quot;only when a turn actually needs it - and follow the pointer if the
+    file it used to live in was merged into another one&quot;&quot;&quot;
+    name = self.pointers.get(&#x27;fact-%02d&#x27; % fact_id)</code></pre>
+<pre><code>strategy                        context   answerable   reads
+keep the whole transcript        57,180         100%       0
+compact it and hope              11,488        45.8%       0
+write to files, keep an index    11,548         100%      24</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2069%20-%20context%20engineering/imgs/day69_4.png">
+<p>The last row carries essentially the same context as compaction and answers everything, because nothing was lost - it was moved. Extraction turned the transcript into 24 little files; <strong>consolidation merged them into 5, leaving 24 pointers behind</strong>, which is what stops the index growing without limit. The index costs 60 tokens of context, and reading one file back costs about 156 - paid only when a turn actually needs it.</p>
+<p>That is the MEMORY.md pattern in one line: an index in the context, the content on disk, and a pointer wherever something was evicted, so a later turn can tell &quot;we never knew&quot; from &quot;we moved it&quot;. It is also Day 68 wearing a different hat - deciding which files to read is a retrieval problem, and reading five because their headers matched is the agentic search loop from that day.</p>
+<h2>Isolate</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2069%20-%20context%20engineering/imgs/day69_5.png">
+<p>A sub-task with 20 tool calls costs <strong>11,501 tokens</strong> inline - permanently, in the parent context - or <strong>180 tokens</strong> if a sub-agent does it and hands back a summary of the size you asked for. 64x, and the parent never sees a single tool result.</p>
+<p>This is the one technique here that loses nothing from the parent&#x27;s point of view, because the parent never had it. What it costs is that the child cannot ask the parent a question mid-task; what it risks is the summary leaving out the thing the parent needed - the previous section&#x27;s risk, in a smaller box.</p>
+<h2>A bigger window changes the failure, it does not remove it</h2>
+<pre><code>window     needle is   competing passages   odds of picking it
+  8,000        0.5%                    32                0.030
+ 32,000      0.125%                   128                0.008
+128,000      0.031%                   512                0.002
+512,000      0.008%                 2,048               0.0005</code></pre>
+<p>This table is arithmetic, not an experiment - it assumes a fixed density of things that look relevant, which is what a long agent transcript is made of. The point is the shape: as the window grows the needle is never truncated, it is <strong>diluted</strong>, and the failure stops looking like &quot;it was cut off&quot; and starts looking like &quot;it was in there and the model used the wrong one&quot;. <strong>Truncation is loud. Dilution is not.</strong></p>
+<h2>Memory is an attack surface, and consolidation concentrates it</h2>
+<pre><code>                        files   facts per file
+before consolidation       24              1.0
+after consolidation         5     4.8 (worst 5)</code></pre>
+<p>Consolidation is the right thing to do, and it multiplies the blast radius by 4.8. A line hidden in <code>rule.md</code> is now read by every turn that needs any of the five facts in it - 5 turns here, 8% of the session. And a memory file is not a document the model reads sceptically: <strong>it is context it treats as its own notes</strong>. Anything that can write to memory can steer every later turn that reads it, and the fix is not cleverness, it is provenance: who wrote this line, and were they allowed to say that.</p>
+<h2>Four ways this goes wrong quietly</h2>
+<p><strong>Measuring compaction by tokens saved.</strong> The token count is the one number that always improves. The number that matters fell to 8.3% while the context looked healthier every round.</p>
+<p><strong>Compacting on a timer.</strong> 171,201 prefill tokens against 112,214 for compacting only when the budget is breached. Same window, 53% more money.</p>
+<p><strong>Evicting without leaving a pointer.</strong> A later turn cannot tell &quot;we never knew that&quot; from &quot;that was moved to a file&quot;, and only the second one is recoverable.</p>
+<p><strong>Treating the memory file as data.</strong> It is read as the agent&#x27;s own notes.</p>
+<h2>What this looks like in a real harness</h2>
+<p>Claude Code runs a version of that pipeline before <strong>every</strong> model call: tool-output trimming, a time-depth snip, micro-compact, context collapse, and semantic auto-compact, in that order, with the auto-compact firing near the end of the window and a reserve held back for the reply and the next few tool calls. Each earlier layer that succeeds makes the ones below it a no-op, which is why most turns never summarise anything at all.</p>
+<p>micro-compact is the interesting one: no API call, it clears old tool results in place and deliberately avoids disturbing the cached prefix. Past about an hour the prefix cache has expired anyway, so the same operation becomes free to do bluntly.</p>
+<p>Sub-agents are the isolation section: the child&#x27;s whole transcript stays in the child and only its summary comes back, and background agents go further by summarising only what is new since last time. Memory is the writing section: files on disk, an index in the context, and the model choosing a handful to read - not a vector database.</p>
+<p>The pattern underneath all four is the same. <strong>The context window is a working set, not a log.</strong></p>
+<p>The runnable module, the notebook and an interactive page that animates all of this are in the repo: <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2069%20-%20context%20engineering">day 69 on GitHub</a></p>
+</body>
+</html>
