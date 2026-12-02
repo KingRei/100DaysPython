@@ -148,6 +148,10 @@
 每天的程式碼寫成 **CleanRL** 那種「一支檔案從 rollout 到 optimizer.step() 看得完」的風格，
 架構名詞對照 **TorchRL** 的 primitives（TensorDict / collector / replay buffer / loss module），
 數字跟 **Stable-Baselines3** 對照當 sanity check，分散式的部分看 **RLlib**（Ray actor-learner）。
+另外有三天**不是**照框架覆蓋度排的，而是補上「框架不教、但真的要用就一定會撞到」的東西：
+安全與受限 RL（Day 81）、sim-to-real 與離線評估（Day 83）、MCTS／AlphaZero 自我對弈（Day 88）。
+為了不加天數，TRPO 併進 PPO 那天（都是信賴域），DDPG／TD3／SAC 併成一天（同一副骨架三個變種），
+model-based 的 Dyna／世界模型併進 offline RL 那天（都在回答「沒有新資料可以試的時候怎麼學」）。
 
 | Day | 主題 | 備註 |
 |---|---|---|
@@ -160,15 +164,15 @@
 | 77 | Distributional RL：C51、QR-DQN、IQN → Rainbow | 學分布不只學期望值；分位數回歸 |
 | 78 | REINFORCE 與 policy gradient | log-prob 技巧、baseline 降變異 |
 | 79 | A2C 與 GAE | advantage estimation 的 λ 取捨 |
-| 80 | NPG 與 TRPO：自然梯度與信賴域 | Fisher 矩陣、KL 約束，PPO 的前身 |
-| 81 | PPO 與那些真正決定成敗的實作細節 | clipping、優勢正規化、value clipping、observation 正規化 |
-| 82 | 連續控制：DDPG 與 TD3 | 決定性策略、twin critic、target policy smoothing、延遲更新 |
-| 83 | SAC：最大熵 RL | 自動溫度調整；REDQ / CrossQ 的 sample efficiency 觀點 |
+| 80 | 信賴域方法：NPG → TRPO → PPO，以及真正決定成敗的實作細節 | 自然梯度與 Fisher 矩陣、KL 約束；PPO 的 clipping 就是 TRPO 的廉價近似。實作細節佔一半篇幅：優勢正規化、value clipping、observation 正規化、梯度裁剪 |
+| 81 | **安全與受限 RL：不是「分數最高」而是「不准做那件事」** | CMDP 與 Lagrangian（PPO-Lagrangian、CPO）：把約束變成會自己調的懲罰項；shielding／safety layer 把不合法動作在送進環境前擋掉；風險敏感目標 CVaR（**直接接 Day 77 學到的分位數**，期望值高不代表尾巴不會撞車）；安全探索。這是自駕與機器人真正在吵的那一題 |
+| 82 | 連續控制三件套：DDPG、TD3、SAC | 同一副 off-policy actor-critic 骨架的三個變種，一天寫完才看得出差在哪：決定性策略→twin critic＋target policy smoothing＋延遲更新→隨機策略＋最大熵與自動溫度；REDQ / CrossQ 的 sample efficiency 觀點 |
+| 83 | **從模擬搬到真機：sim-to-real 與離線評估** | domain randomization（視覺與動力學都要隨機）、system identification、residual policy（學的是跟傳統控制器的差）；**另一半是評估**：真機上不能 A/B，所以要 off-policy evaluation——importance sampling、doubly robust、FQE，以及它們各自什麼時候會騙你。機器人與自駕的瓶頸幾乎都在這一天，不在演算法 |
 | 84 | 稀疏獎勵與探索：HER、ICM、RND | 事後重標記與好奇心；對照 Day 90 的可驗證獎勵 |
-| 85 | Offline RL：BCQ、CQL、IQL、TD3+BC | distribution shift、保守價值估計；接 Day 75 off-policy |
-| 86 | 模仿學習：BC、DAgger、GAIL | GAIL 的判別器就是學出來的 reward，直通 Day 89 reward model |
-| 87 | Multi-Agent：self-play、MAPPO、QMIX | 值分解與 CTDE；呼應 Day 98 多代理協作 |
-| 88 | Model-based 與規劃：Dyna、PSRL、MCTS、世界模型（Dreamer 概念） | 接 Day 39 回溯 + Day 19 A* + Day 72 UCB；MCTS 實作井字棋 / 連四 |
+| 85 | 沒有新資料可以試的時候：Offline RL 與 model-based | 前半 offline：BCQ、CQL、IQL、TD3+BC，distribution shift 與保守價值估計（接 Day 75 off-policy）。後半是另一個答案——**自己長一個環境出來**：Dyna、PSRL、世界模型（Dreamer 概念），以及「模型錯了會被 planner 放大」這個共同失敗模式 |
+| 86 | 模仿學習：BC、DAgger、GAIL，到 diffusion policy 與 VLA | BC 的 covariate shift 與 DAgger 的補救；GAIL 的判別器就是學出來的 reward，直通 Day 89 reward model。**現代收斂點**：action chunking、diffusion policy、VLA（π0 / OpenVLA）——動作只是另一種 token，所以 Part 8 的 transformer 原封不動搬過來 |
+| 87 | Multi-Agent：合作與零和是兩件事 | 合作側：值分解、CTDE、MAPPO／QMIX（呼應 Day 98 多代理協作）。零和側：self-play 為什麼會自己變強、league play 為什麼需要（避免循環剋制）、Nash 的直覺——**這一側直接餵給 Day 88** |
+| 88 | **MCTS 與 AlphaZero：搜尋本身就是策略改進** | **本日主軸一句話**：MCTS 跑出來的 visit count 比網路自己的 policy 強，所以拿它當監督目標訓練網路，網路變強搜尋又更強，這個迴圈就是 AlphaGo 的全部。四個關鍵細節：PUCT（用 policy 當先驗導樹，不是純 UCB）、零和價值要隨輪到誰翻號、root 的 Dirichlet 雜訊與 visit count 溫度（**同 Day 59 的取樣溫度**）、網路訓練其實是監督式（cross-entropy 對 π ＋ MSE 對勝負）。接 Day 39 回溯 ＋ Day 19 A* ＋ Day 72 UCB ＋ Day 87 self-play；**連四（Connect Four）在純 numpy 訓得動，最後要真的下得贏自己**。收尾講 AlphaGo→AlphaZero→MuZero 差在哪（人類棋譜、領域知識、學出來的模型）|
 
 ## Part 11 — LLM 後訓練與 RL 基礎設施（Day 89–92）
 把前面 18 天的演算法搬到語言模型上，順便看清「大規模 RL 訓練框架長什麼樣」。
@@ -215,7 +219,7 @@
 - Day 31 Skip List → Day 66 HNSW
 - Day 37 狀壓 TSP → Day 93 GA 解 TSP（精確 vs 啟發式對照）
 - Day 38 Huffman → Day 51 BPE
-- Day 39 回溯 → Day 88 MCTS
+- Day 39 回溯 ＋ Day 19 A* ＋ Day 72 UCB ＋ Day 87 self-play → Day 88 AlphaZero（四條線在這裡收斂）
 - Day 42 隨機化 → Day 72 bandit → Day 59 取樣策略（探索與溫度是同一件事）
 - Day 43 asyncio / work-depth → Day 64 continuous batching → Day 71 向量化環境 → Day 91 fully async RL → Day 95 agent loop
 - Day 55 mini-GPT → Day 89 RLHF / DPO → Day 90 GRPO → Day 95–100 專案
@@ -224,8 +228,12 @@
 - Day 62 MoE 路由 → Day 92 rollout routing replay
 - Day 64 推論排程器 → Day 91 rollout engine（同一個引擎，一個對外服務、一個當 RL 環境）
 - Day 75 off-policy → Day 85 offline RL → Day 91 async 的 staleness 容忍度
-- Day 79 GAE / Day 81 PPO → Day 90 GRPO（同一個 advantage，換成 group 內相對比較）
+- Day 79 GAE / Day 80 PPO → Day 90 GRPO（同一個 advantage，換成 group 內相對比較）
 - Day 86 GAIL 判別器 → Day 89 reward model（都是學出來的獎勵）
+- Day 77 分位數 → Day 81 CVaR 風險目標（學到分布才有尾巴可以約束）
+- Day 46 MLP 的 cross-entropy → Day 88 AlphaZero 的 policy head（搜尋結果當標籤，是監督式不是 RL）
+- Day 50 評估與交叉驗證 → Day 83 off-policy evaluation（不能上線 A/B 時怎麼評估）
+- Day 52–55 transformer → Day 86 VLA（動作就是另一種 token）
 - Day 59 取樣 → Day 70 結構化輸出（mask 與 top-p 動的是同一排 logits）
 - Day 68 retrieval-as-a-tool → Day 69 context engineering → Day 96 記憶層 → Day 97 harness 的安全邊界
 - Day 57 RadixAttention → Day 69 compaction（壓縮＝改前綴＝丟快取）→ Day 70 agent 前綴經濟學（同一筆帳的兩面）
