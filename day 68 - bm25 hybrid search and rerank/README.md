@@ -1,4 +1,4 @@
-# BM25, hybrid search and reranking: retrieval is a tool, not an index
+# BM25, hybrid search and reranking: finding the right documents when the question does not use their words
 
 More details in:
 https://medium.com/100-days-of-python

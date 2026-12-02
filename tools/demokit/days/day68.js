@@ -1,6 +1,6 @@
 // DAY: 68
-// TITLE_ZH: BM25、hybrid、rerank：檢索是一個工具，不是一個索引
-// TITLE_EN: BM25, hybrid search, reranking, and retrieval as a tool
+// TITLE_ZH: BM25、hybrid、rerank：問法對不上文件的字時怎麼找得到
+// TITLE_EN: BM25, hybrid search, reranking: when the words do not match
 // SUB_ZH: 同一批文件、三種問法：用文件自己的字問、用別的字問、直接報出識別碼。哪一個檢索器比較好，是**問題的性質**不是語料的性質。這一天從零寫倒排索引與 BM25，量混合檢索的權重、rerank 的兩條鐵律、chunking 的帳、以及真正會綁住你的那個預算——context。最後把它收成一個會自己選工具、讀五份再問一次的迴圈。
 // SUB_EN: One corpus, three ways of asking: in the words documents use, in different words, and by naming an identifier. Which retriever is better turns out to be a property of the question, not of the corpus. This day writes the inverted index and BM25 from scratch, measures the fusion weight, the two rules of reranking, what chunking costs, and the budget that actually binds - context - then folds it into a loop that picks its own tool, reads five documents and asks again.
 // FOLDER: day%2068%20-%20bm25%20hybrid%20search%20and%20rerank

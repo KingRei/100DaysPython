@@ -2,7 +2,7 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
-<title>Day 67 — IVF 與 Product Quantization：兩個分開的決定，以及讓它變成資料庫的那一半</title>
+<title>Day 67 — IVF 與 Product Quantization：十億個向量怎麼塞進記憶體，以及索引還缺什麼才算資料庫</title>
 <style>
 body   { max-width: 46rem; margin: 3rem auto; padding: 0 1.5rem;
          font-family: Georgia, 'Times New Roman', serif; font-size: 20px;
@@ -26,7 +26,7 @@ li     { margin: .3em 0; }
 </style>
 </head>
 <body>
-<h1>Day 67 — IVF 與 Product Quantization：兩個分開的決定，以及讓它變成資料庫的那一半</h1>
+<h1>Day 67 — IVF 與 Product Quantization：十億個向量怎麼塞進記憶體，以及索引還缺什麼才算資料庫</h1>
 <p>程式碼：<a href="https://github.com/KingRei/100DaysPython/tree/master/day%2067%20-%20ivf%20and%20product%20quantization">day 67 on GitHub</a></p>
 <p><em>100 Days of Python - day 67</em></p>
 <p>五萬個向量、64 維、兩百個查詢。暴力搜尋讀完全部五萬個，答案照定義一定對。倒排檔案只讀 <strong>3,071</strong> 個，拿到其中 0.948。再把每個向量從 256 個位元組壓成 <strong>8 個</strong>，索引只剩十四分之一 的記憶體——但 recall 掉到 0.403，而唯一救得回來的東西，是最後那一百次精確內積。</p>

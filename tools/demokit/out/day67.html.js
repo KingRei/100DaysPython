@@ -1,6 +1,6 @@
 // DAY: 67
-// TITLE_ZH: IVF + Product Quantization：兩個分開的決定
-// TITLE_EN: IVF + Product Quantization: two separate decisions
+// TITLE_ZH: IVF + Product Quantization：十億個向量塞進記憶體
+// TITLE_EN: IVF + Product Quantization: a billion vectors in memory
 // SUB_ZH: 一個索引做兩件事：把空間切成格子決定「要看哪裡」，再用碼本決定「每個向量存幾個位元組」。這一天把兩件事分開量——倒排桶、殘差 PQ、ADC 表、rescore、OPQ 旋轉——然後量那個沒有人寫在 README 裡的一半：metadata 過濾、刪除、以及索引建好之後才進來的資料。
 // SUB_EN: An index makes two decisions: cut the space into cells to choose where to look, and use codebooks to choose how many bytes a vector is worth. This day measures them separately - inverted lists, residual PQ, the ADC table, rescoring, the OPQ rotation - and then the half nobody puts in the README: metadata filters, deletes, and the data that arrives after the index was built.
 // FOLDER: day%2067%20-%20ivf%20and%20product%20quantization

@@ -2,7 +2,7 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
-<title>Day 68 — BM25、hybrid、rerank：檢索是一個工具，不是一個索引</title>
+<title>Day 68 — BM25、hybrid、rerank：當使用者不是用文件裡的字發問時，怎麼找得到</title>
 <style>
 body   { max-width: 46rem; margin: 3rem auto; padding: 0 1.5rem;
          font-family: Georgia, 'Times New Roman', serif; font-size: 20px;
@@ -26,7 +26,7 @@ li     { margin: .3em 0; }
 </style>
 </head>
 <body>
-<h1>Day 68 — BM25、hybrid、rerank：檢索是一個工具，不是一個索引</h1>
+<h1>Day 68 — BM25、hybrid、rerank：當使用者不是用文件裡的字發問時，怎麼找得到</h1>
 <p>程式碼：<a href="https://github.com/KingRei/100DaysPython/tree/master/day%2068%20-%20bm25%20hybrid%20search%20and%20rerank">day 68 on GitHub</a></p>
 <p><em>100 Days of Python - day 68</em></p>
 <p>六千份文件，三種問法。字面比對在其中一種拿到 <strong>0.906</strong>，在另一種只有 <strong>0.233</strong>；embedding 在同樣那兩種是 0.267 和 0.364。這幾個數字之間，文件一個字都沒有變——變的只有問題怎麼問。</p>

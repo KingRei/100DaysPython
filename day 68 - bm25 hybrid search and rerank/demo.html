@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Day 68 - BM25, hybrid search, reranking, and retrieval as a tool / BM25、hybrid、rerank：檢索是一個工具，不是一個索引</title>
+<title>Day 68 - BM25, hybrid search, reranking: when the words do not match / BM25、hybrid、rerank：問法對不上文件的字時怎麼找得到</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect x='2' y='2' width='28' height='28' rx='7' fill='%23062434'/><circle cx='11' cy='12' r='4' fill='%2312b3b8'/><circle cx='21' cy='12' r='4' fill='%239d6bff'/><circle cx='16' cy='22' r='4' fill='%23ff9736'/></svg>">
 <style>
 :root{
@@ -105,7 +105,7 @@ footer{margin-top:32px;padding-top:16px;border-top:1px solid rgba(18,179,184,.25
 <div class="wrap">
 <header>
   <span class="day">Day 68</span>
-  <h1 data-i18n="title">BM25、hybrid、rerank：檢索是一個工具，不是一個索引</h1>
+  <h1 data-i18n="title">BM25、hybrid、rerank：問法對不上文件的字時怎麼找得到</h1>
   <span class="spacer"></span>
   <div class="lang">
     <button id="btn-zh" class="on" onclick="setLang('zh')">中文</button>
@@ -160,8 +160,8 @@ footer{margin-top:32px;padding-top:16px;border-top:1px solid rgba(18,179,184,.25
 </div>
 <script>
 // DAY: 68
-// TITLE_ZH: BM25、hybrid、rerank：檢索是一個工具，不是一個索引
-// TITLE_EN: BM25, hybrid search, reranking, and retrieval as a tool
+// TITLE_ZH: BM25、hybrid、rerank：問法對不上文件的字時怎麼找得到
+// TITLE_EN: BM25, hybrid search, reranking: when the words do not match
 // SUB_ZH: 同一批文件、三種問法：用文件自己的字問、用別的字問、直接報出識別碼。哪一個檢索器比較好，是**問題的性質**不是語料的性質。這一天從零寫倒排索引與 BM25，量混合檢索的權重、rerank 的兩條鐵律、chunking 的帳、以及真正會綁住你的那個預算——context。最後把它收成一個會自己選工具、讀五份再問一次的迴圈。
 // SUB_EN: One corpus, three ways of asking: in the words documents use, in different words, and by naming an identifier. Which retriever is better turns out to be a property of the question, not of the corpus. This day writes the inverted index and BM25 from scratch, measures the fusion weight, the two rules of reranking, what chunking costs, and the budget that actually binds - context - then folds it into a loop that picks its own tool, reads five documents and asks again.
 // FOLDER: day%2068%20-%20bm25%20hybrid%20search%20and%20rerank

@@ -1,4 +1,4 @@
-# IVF + product quantization: two separate decisions, and the half a database adds
+# IVF and product quantization: fitting a billion vectors in memory, and what an index still needs to be a database
 
 More details in:
 https://medium.com/100-days-of-python
