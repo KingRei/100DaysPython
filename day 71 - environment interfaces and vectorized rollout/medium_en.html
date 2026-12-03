@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The foundations of reinforcement learning: what the environment interface decides before any algorithm runs</title>
+<style>
+body   { max-width: 46rem; margin: 3rem auto; padding: 0 1.5rem;
+         font-family: Georgia, 'Times New Roman', serif; font-size: 20px;
+         line-height: 1.7; color: #191919; background: #fff; }
+h1     { font-size: 2.1em; line-height: 1.2; margin: 0 0 .6em; }
+h2     { font-size: 1.5em; line-height: 1.3; margin: 1.8em 0 .4em; }
+h3     { font-size: 1.2em; margin: 1.5em 0 .3em; }
+p      { margin: 0 0 1.2em; }
+a      { color: #191919; }
+img    { max-width: 100%; display: block; margin: 1.6em auto; }
+pre    { background: #f2f2f2; border-radius: 4px; padding: 1em 1.2em;
+         overflow-x: auto; font-size: 15px; line-height: 1.5;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; }
+code   { background: #f2f2f2; padding: .1em .35em; border-radius: 3px;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; font-size: .85em; }
+pre code { background: none; padding: 0; font-size: inherit; }
+blockquote { border-left: 3px solid #191919; margin: 0 0 1.2em; padding-left: 1.2em;
+             font-style: italic; }
+hr     { border: none; border-top: 1px solid #ddd; margin: 2.5em 0; }
+li     { margin: .3em 0; }
+</style>
+</head>
+<body>
+<h1>The foundations of reinforcement learning: what the environment interface decides before any algorithm runs</h1>
+<p>Code: <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2071%20-%20environment%20interfaces%20and%20vectorized%20rollout">day 71 on GitHub</a></p>
+<p><em>100 Days of Python - day 71</em></p>
+<p>Teaching a dog to sit works like this. The dog does something, you decide whether that deserved a treat, and the dog does more of whatever earns treats. Reinforcement learning is that loop written down: something acts, a number comes back, and it does more of what scored well.</p>
+<p>The next eighteen days are about turning that number into better behaviour. Today is the other half of the loop, the half nobody writes papers about - <strong>the thing handing out the treats</strong>. It is a piece of code with two functions: <code>reset()</code> puts the dog back at the start of the room, and <code>step(a)</code> takes one action and says what happened. Every algorithm in Part 10 talks to exactly this and nothing else, so if it is wrong, all of them are wrong.</p>
+<p>Two numbers from this file, to show it is not a formality. The five values <code>step</code> returns include two separate booleans for <em>why</em> the episode stopped; merge them into one <code>done</code> and the value of the start state comes out at <strong>-0.216</strong> when the true value is <strong>+0.065</strong> - a policy that reaches the goal reads as a policy that loses. And stepping 64 copies of the world together turns <strong>10,000 forward passes into 157</strong> for exactly the same experience.</p>
+<p>Neither of those is learning. Both of them change the answer.</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2071%20-%20environment%20interfaces%20and%20vectorized%20rollout/imgs/day71_overview.png">
+<h2>A world small enough to have a right answer</h2>
+<p>The environment is a 5x5 grid with four walls, a goal that ends the episode, a step that costs 0.04, and a 10% chance of slipping into a direction you did not choose.</p>
+<pre><code>class GridWorld:
+    def reset(self, seed=None):
+        if seed is not None:
+            self.rng = random.Random(seed)
+        self.s = (0, 0)
+        self.t = 0
+        return self.s, {}
+
+    def step(self, a):
+        self.t += 1
+        nxts, ps = zip(*transition(self.s, a))
+        self.s = self.rng.choices(nxts, weights=ps)[0]
+        terminated = self.s == GOAL
+        truncated = (not terminated) and self.t &gt;= self.time_limit
+        reward = GOAL_REWARD if terminated else STEP_COST
+        return self.s, reward, terminated, truncated, {&#x27;t&#x27;: self.t}</code></pre>
+<p>The point of a world this small is that it has 21 states, which means the value of a policy can be <em>solved</em> rather than estimated:</p>
+<pre><code>V = np.linalg.solve(np.eye(n) - GAMMA * P, r)</code></pre>
+<p>Under the fixed policy used throughout, the start state is worth <strong>0.0651</strong> and the square immediately left of it, (4, 3), is worth <strong>0.9448</strong>. Every number below is checked against those, and that is the only reason the rest of this article has anything to say.</p>
+<h2>Two booleans, because an episode can end for two different reasons</h2>
+<p>Back to the dog: there is a difference between <em>it found the treat</em> and <em>you called it a day and went home for dinner</em>. The dog that was one step from the treat when you stopped did not fail; you just stopped watching.</p>
+<p>That is the whole distinction. <code>terminated</code> means the MDP ended - the goal is absorbing and there is genuinely no future. <code>truncated</code> means someone stopped the clock: the agent is still standing somewhere, the world would have carried on, and the value of where it stands has not gone anywhere.</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2071%20-%20environment%20interfaces%20and%20vectorized%20rollout/imgs/day71_0.png">
+<p>That distinction is exactly one line in the learning update:</p>
+<pre><code>if terminated:
+    target = rew
+elif truncated and not bootstrap_on_truncation:
+    target = rew                            # the bug
+else:
+    target = rew + GAMMA * V[nxt]
+V[s] += alpha * (target - V[s])</code></pre>
+<p>Dropping <code>GAMMA * V[nxt]</code> on a truncation is what the old four-tuple API with a single <code>done</code> encouraged, and it is still what a lot of code does.</p>
+<pre><code>time_limit  truncated  err correct  err bug   V(start) correct   V(start) bug   exact
+        10      85.2%       0.0219   0.3733             +0.077         -0.216  +0.065
+        30       2.9%       0.0103   0.0097             +0.066         +0.058  +0.065
+       100       0.0%       0.0156   0.0156             +0.066         +0.066  +0.065</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2071%20-%20environment%20interfaces%20and%20vectorized%20rollout/imgs/day71_1.png">
+<p>With a 10-step limit, 85% of episodes get cut off and the value error is <strong>17x</strong> worse. The size is not the interesting part; the <strong>sign</strong> is. Anything that ranks policies by this number ranks them backwards.</p>
+<p>And then the honest other half of the table: at a 100-step limit nothing is truncated and the two columns agree to four decimals. <strong>The bug is invisible until the time limit starts biting</strong>, which is how it passes review and then appears months later when somebody shortens an episode to make training faster.</p>
+<h2>Randomness has more than one job</h2>
+<p>Two runs with one seed are the same run - that is reproducibility and it is the feature. Eight environments with one seed are one environment eight times over, which is not: they stay in lockstep, visit 16 distinct states instead of 20, and finish in the same square.</p>
+<p>The subtle one cost me an hour. <code>random.Random(0)</code> twice gives the same numbers twice, so if the policy draws its action from one stream and the environment draws its transition from the other, every step reads the <em>same</em> uniform twice. The two stop being independent, and the simulated world is quietly no longer the MDP on paper:</p>
+<pre><code>streams                       mean abs err   V(start)   exact
+separate streams                    0.0156     0.0658  0.0651
+policy and env share a seed         0.0756     0.1550  0.0651</code></pre>
+<p>2.4x too high, no exception, perfectly reproducible. Nothing catches that except having an exact answer to check against - the first version of this file had both seeded from <code>seed</code>, and the only reason I noticed is that TD kept converging to a number the linear solve disagreed with.</p>
+<pre><code>def policy_rng(seed):
+    &quot;&quot;&quot;The policy gets its own stream, and it must not be the same stream the
+    environment is using.&quot;&quot;&quot;
+    return random.Random(seed * 1_000_003 + 17)</code></pre>
+<h2>A wrapper stack is a composition, so the order is the algorithm</h2>
+<p>Two wrappers, one scaling the reward by 10 and one clipping it to [-1, 1]:</p>
+<pre><code>class ScaleReward(Wrapper):
+    def step(self, a):
+        o, r, te, tr, i = self.env.step(a)
+        return o, r * self.scale, te, tr, i
+
+
+class ClipReward(Wrapper):
+    def step(self, a):
+        o, r, te, tr, i = self.env.step(a)
+        self.seen += 1
+        c = min(self.hi, max(self.lo, r))
+        self.clipped += (c != r)
+        return o, c, te, tr, i</code></pre>
+<pre><code>order                            goal reward   step cost   return per episode
+scale(10) then clip to [-1, 1]          +1.0       -0.40               -5.127
+clip to [-1, 1] then scale(10)         +10.0       -0.40               +3.603</code></pre>
+<p>Clipping after scaling throws the goal away: the +1 becomes +10 and is then clipped back to +1, while a step costs -0.4, so the only reward worth having is flattened to about two and a half steps of walking. Same agent, same seed, same two wrappers, <strong>opposite signs</strong>.</p>
+<h2>The other half: a rollout is a batch</h2>
+<p>An environment hands out one observation at a time. A policy on an accelerator wants a batch. The vector environment is where those two meet, and it is the entire reason RL code looks the way it does.</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2071%20-%20environment%20interfaces%20and%20vectorized%20rollout/imgs/day71_2.png">
+<pre><code>envs   policy forward passes   obs batch
+   1                  10,000      (1, 2)
+   4                   2,500      (4, 2)
+  16                     625     (16, 2)
+  64                     157     (64, 2)</code></pre>
+<p>Day 43 called this work versus depth and Day 64 called it continuous batching. It is the same move, and it brings three problems with it.</p>
+<p><strong>The copies do not finish together.</strong> A vector env cannot wait, so it resets a slot the moment that episode ends, which means the observation it hands back for that step already belongs to the next episode:</p>
+<pre><code>if te or tr:
+    info = dict(info, final_observation=o,
+                terminated=te, truncated=tr)
+    o = e.reset()[0]                 # autoreset: a new episode</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2071%20-%20environment%20interfaces%20and%20vectorized%20rollout/imgs/day71_3.png">
+<p>8.25% of a 3,200-transition rollout is handed back like that, and the two endings are wrong in two different ways. The 227 truncated ones should bootstrap from <code>final_observation</code> - that is what the key is for - and bootstrapping from the reset square instead costs 0.510 on average and 0.836 at worst. The 37 terminated ones should target zero, and because <code>reset()</code> always returns the same square each of them is off by exactly <code>gamma * V(start)</code> = 0.0618. Either way, the symptom is a value function that is wrong everywhere episodes end - which is exactly where the interesting states are.</p>
+<p><strong>A synchronous batch moves at the speed of its slowest copy.</strong> With a quarter of steps costing three units instead of one, the slowest of 64 copies is essentially always the expensive kind, and <strong>50% of the environment slots sit idle</strong>. That limit is arithmetic rather than a discovery - 1.5 units of expected work against a slowest-of-many of 3 - and what the numbers add is how few copies it takes to get there: 16 is already at 50%, and even 4 wastes 37%. (Measured in work units, not seconds: a shared machine&#x27;s clock is not a measurement.)</p>
+<p><strong>And the buffer has a time axis that has to survive.</strong> What the collector hands over is <code>(T, N)</code> - time first, environment second - because returns, n-step targets and GAE all walk backwards along it:</p>
+<pre><code>for t in reversed(range(horizon)):
+    run_m = R[t] + GAMMA * run_m * (1.0 - D[t])
+    run_l = R[t] + GAMMA * run_l
+    masked[t] = run_m
+    leaky[t] = run_l</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2071%20-%20environment%20interfaces%20and%20vectorized%20rollout/imgs/day71_4.png">
+<p>Drop the <code>(1 - D[t])</code> and the reward of the next episode leaks backwards across the boundary into an episode that already ended: there are 14 boundaries in the (32, 8) buffer, and dropping the mask makes <strong>167 of the 256 returns (65%) wrong</strong>, by up to 0.526. Flattening to <code>(256,)</code> is the last step, never the first.</p>
+<h2>Four ways this goes wrong quietly</h2>
+<p><strong>One <code>done</code> flag.</strong> It flips the sign of the start state&#x27;s value, and only when the time limit is short enough to bite.</p>
+<p><strong>One seed for everything.</strong> Shared between the environment and the policy it changes the dynamics; shared across copies it turns a batch into one trajectory.</p>
+<p><strong>Trusting the observation after a terminal step.</strong> 8.25% of transitions bootstrap from an episode the transition never saw - by 0.510 on a truncation and by a flat 0.0618 on a termination.</p>
+<p><strong>Flattening before computing returns.</strong> The time axis is the only thing that knows where the episodes end.</p>
+<p>All four reproduce perfectly, every run, with no exception and no warning. That is the shape of an interface bug, and it is why this day exists before the algorithms do.</p>
+<h2>Where this lives outside a toy</h2>
+<p>Gymnasium&#x27;s <code>reset -&gt; (obs, info)</code> and <code>step -&gt; (obs, reward, terminated, truncated, info)</code> is this file&#x27;s interface; the five-tuple exists precisely because the four-tuple with one <code>done</code> was ambiguous, and the table above is the measurement that justified changing it.</p>
+<p>Vector environments are <code>SyncVectorEnv</code> and <code>AsyncVectorEnv</code>, EnvPool with the step loop in C++, and the GPU simulators - Isaac Gym, Brax, Madrona - where thousands of copies step inside the accelerator and the observations never leave it. The collector is TorchRL&#x27;s collector and TensorDict, CleanRL&#x27;s inline <code>(T, N)</code> buffers, RLlib&#x27;s SampleBatch; whatever the name, it is the thing that owns the time axis.</p>
+<p>And the version of this that matters most later: when the environment is an inference server, <code>step</code> is a generation request and the vector env is the server&#x27;s own continuous batching. The interface in this file is the one that shows up there, with tokens where the grid squares are.</p>
+<p>Tomorrow the first actual algorithm: the multi-armed bandit, where there is no state to speak of and the only question is how much to explore.</p>
+<p>The runnable module, the notebook and an interactive page that animates all of this are in the repo: <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2071%20-%20environment%20interfaces%20and%20vectorized%20rollout">day 71 on GitHub</a></p>
+</body>
+</html>

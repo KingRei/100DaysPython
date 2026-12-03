@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>Day 71 — 強化學習（reinforcement learning）的基礎：在任何演算法跑起來之前，環境介面就已經決定了什麼</title>
+<style>
+body   { max-width: 46rem; margin: 3rem auto; padding: 0 1.5rem;
+         font-family: Georgia, 'Times New Roman', serif; font-size: 20px;
+         line-height: 1.7; color: #191919; background: #fff; }
+h1     { font-size: 2.1em; line-height: 1.2; margin: 0 0 .6em; }
+h2     { font-size: 1.5em; line-height: 1.3; margin: 1.8em 0 .4em; }
+h3     { font-size: 1.2em; margin: 1.5em 0 .3em; }
+p      { margin: 0 0 1.2em; }
+a      { color: #191919; }
+img    { max-width: 100%; display: block; margin: 1.6em auto; }
+pre    { background: #f2f2f2; border-radius: 4px; padding: 1em 1.2em;
+         overflow-x: auto; font-size: 15px; line-height: 1.5;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; }
+code   { background: #f2f2f2; padding: .1em .35em; border-radius: 3px;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; font-size: .85em; }
+pre code { background: none; padding: 0; font-size: inherit; }
+blockquote { border-left: 3px solid #191919; margin: 0 0 1.2em; padding-left: 1.2em;
+             font-style: italic; }
+hr     { border: none; border-top: 1px solid #ddd; margin: 2.5em 0; }
+li     { margin: .3em 0; }
+</style>
+</head>
+<body>
+<h1>Day 71 — 強化學習（reinforcement learning）的基礎：在任何演算法跑起來之前，環境介面就已經決定了什麼</h1>
+<p>程式碼：<a href="https://github.com/KingRei/100DaysPython/tree/master/day%2071%20-%20environment%20interfaces%20and%20vectorized%20rollout">day 71 on GitHub</a></p>
+<p><em>100 Days of Python - day 71</em></p>
+<p>教狗狗坐下是這樣的：牠做了一件事，你決定這件事值不值得一塊零食，牠就會多做那些拿得到零食 的事。強化學習就是把這個迴圈寫下來——有個東西做了一個動作，一個數字回來，它就往分數高的那 邊多走一點。</p>
+<p>接下來十八天都在講「怎麼把那個數字變成更好的行為」。今天講的是迴圈的另一半，那個沒人寫論文 的部分：<strong>發零食的那個東西</strong>。它就是一段程式、兩個函數：<code>reset()</code> 把狗狗放回房間起點， <code>step(a)</code> 收下一個動作、告訴你發生了什麼事。Part 10 裡每一個演算法都只跟它對話，所以它錯了 就全部都錯。</p>
+<p>這不是形式問題，先看這份程式量出來的兩個數字。<code>step</code> 回傳的五個值裡，有<strong>兩個分開的布林值</strong> 在講「為什麼停下來」；把它們併成一個 <code>done</code>，start state 的價值會算成 <strong>-0.216</strong>，而真值是 <strong>+0.065</strong>——一個走得到終點的策略，看起來像一個會輸的策略。而把 64 份世界一起走，同樣的經驗 量會把 <strong>10,000 次 forward pass 變成 157 次</strong>。</p>
+<p>這兩件事都不是學習。兩件事都會改變答案。</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2071%20-%20environment%20interfaces%20and%20vectorized%20rollout/imgs/day71_overview.png">
+<h2>一個小到有「正確答案」的世界</h2>
+<p>環境是 5x5 的格子，四面牆、一個會結束 episode 的終點、每走一步付 0.04，另外有 10% 的機率 會滑到你沒選的方向去。</p>
+<pre><code>class GridWorld:
+    def reset(self, seed=None):
+        if seed is not None:
+            self.rng = random.Random(seed)
+        self.s = (0, 0)
+        self.t = 0
+        return self.s, {}
+
+    def step(self, a):
+        self.t += 1
+        nxts, ps = zip(*transition(self.s, a))
+        self.s = self.rng.choices(nxts, weights=ps)[0]
+        terminated = self.s == GOAL
+        truncated = (not terminated) and self.t &gt;= self.time_limit
+        reward = GOAL_REWARD if terminated else STEP_COST
+        return self.s, reward, terminated, truncated, {&#x27;t&#x27;: self.t}</code></pre>
+<p>世界做這麼小的理由只有一個：21 個狀態，所以這個策略的價值可以<strong>解出來</strong>，不用估：</p>
+<pre><code>V = np.linalg.solve(np.eye(n) - GAMMA * P, r)</code></pre>
+<p>在全篇用的那個固定策略下，start state 的價值是 <strong>0.0651</strong>，終點左邊那一格 (4, 3) 是 <strong>0.9448</strong>。 下面每一個數字都是拿這把尺量的，而這也是這篇文章還有話可說的唯一原因。</p>
+<h2>兩個布林值，因為 episode 有兩種結束方式</h2>
+<p>回到狗狗：「牠找到零食了」跟「你喊停、回家吃飯了」是兩件事。在你喊停的那一刻，離零食只差 一步的那隻狗並沒有失敗，只是你不看了。</p>
+<p>這就是全部的差別。<code>terminated</code> 是說 MDP 結束了：終點是吸收態，後面真的沒有東西。<code>truncated</code> 是說有人把時鐘停了——agent 還站在某個格子上，世界本來會繼續，那一格的價值一點都沒有消失。</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2071%20-%20environment%20interfaces%20and%20vectorized%20rollout/imgs/day71_0.png">
+<p>這個差別在學習更新裡就是一行：</p>
+<pre><code>if terminated:
+    target = rew
+elif truncated and not bootstrap_on_truncation:
+    target = rew                            # the bug
+else:
+    target = rew + GAMMA * V[nxt]
+V[s] += alpha * (target - V[s])</code></pre>
+<p>truncated 的時候把 <code>GAMMA * V[nxt]</code> 丟掉，正是舊的四元組 API（只有一個 <code>done</code>）會誘導你寫出 來的東西，而且現在還有一大堆程式這樣寫。</p>
+<pre><code>time_limit  被切斷   正確的誤差   錯的誤差   V(start) 正確   V(start) 錯   真值
+        10  85.2%       0.0219     0.3733          +0.077        -0.216  +0.065
+        30   2.9%       0.0103     0.0097          +0.066        +0.058  +0.065
+       100   0.0%       0.0156     0.0156          +0.066        +0.066  +0.065</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2071%20-%20environment%20interfaces%20and%20vectorized%20rollout/imgs/day71_1.png">
+<p>time_limit 設 10 的時候，85% 的 episode 會被切斷，價值誤差差了 <strong>17 倍</strong>。但倍數不是重點， <strong>正負號</strong>才是。任何拿這個數字去排序策略的東西，都會排反。</p>
+<p>然後是這張表誠實的另一半：time_limit 設 100 的時候完全沒有 truncation，兩欄到小數第四位都 一模一樣。<strong>這個 bug 在時鐘咬到之前是隱形的</strong>——所以它過得了 code review，然後在幾個月後某個 人為了讓訓練快一點而把 episode 調短的那天爆出來。</p>
+<h2>亂數不只一個用途</h2>
+<p>同一個種子跑兩次會得到同一次執行——那是可重現性，是好事。但同一個種子發給八個環境就不是： 它們一路同步，只看到 16 個不同的狀態而不是 20 個，最後八個還停在同一格。</p>
+<p>隱形的那個花了我一小時。<code>random.Random(0)</code> 跑兩次會給出同一串數字，所以如果動作從其中一串 抽、轉移從另一串抽，每一步讀到的是<strong>同一個</strong> uniform。兩者不再獨立，模擬出來的世界就悄悄 不是紙上那個 MDP 了：</p>
+<pre><code>亂數流                          平均誤差   V(start)     真值
+分開的兩條流                      0.0156     0.0658   0.0651
+policy 跟環境共用一個種子         0.0756     0.1550   0.0651</code></pre>
+<p>高了 2.4 倍、沒有例外、每次跑都一樣。除了「手上有一個算得出來的答案」之外沒有東西抓得到 ——這份程式的第一版就是兩邊都用 <code>seed</code>，我會發現純粹是因為 TD 一直收斂到一個線性解不同意的 數字。</p>
+<pre><code>def policy_rng(seed):
+    &quot;&quot;&quot;The policy gets its own stream, and it must not be the same stream the
+    environment is using.&quot;&quot;&quot;
+    return random.Random(seed * 1_000_003 + 17)</code></pre>
+<h2>wrapper 是函數合成，所以順序就是演算法的一部分</h2>
+<p>兩個 wrapper，一個把獎勵乘以 10，一個把獎勵裁切到 [-1, 1]：</p>
+<pre><code>class ScaleReward(Wrapper):
+    def step(self, a):
+        o, r, te, tr, i = self.env.step(a)
+        return o, r * self.scale, te, tr, i
+
+
+class ClipReward(Wrapper):
+    def step(self, a):
+        o, r, te, tr, i = self.env.step(a)
+        self.seen += 1
+        c = min(self.hi, max(self.lo, r))
+        self.clipped += (c != r)
+        return o, c, te, tr, i</code></pre>
+<pre><code>順序                              終點的獎勵   每步成本   每回合總獎勵
+先 scale(10) 再 clip 到 [-1, 1]         +1.0      -0.40         -5.127
+先 clip 到 [-1, 1] 再 scale(10)        +10.0      -0.40         +3.603</code></pre>
+<p>先放大再裁切等於把終點丟掉：+1 先變成 +10，再被裁回 +1，而每走一步是 -0.4，所以唯一值錢的 獎勵被壓成大概兩步半的走路成本。同一個 agent、同一個種子、同樣兩個 wrapper，<strong>兩個答案正負 號相反</strong>。</p>
+<h2>另一半：rollout 就是一個 batch</h2>
+<p>環境一次只吐一個 observation，跑在加速器上的 policy 要的是一個 batch。vector env 就是這兩 件事碰頭的地方，也是 RL 的程式碼長成那個樣子的全部理由。</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2071%20-%20environment%20interfaces%20and%20vectorized%20rollout/imgs/day71_2.png">
+<pre><code>環境數   policy forward 次數   observation batch
+     1                10,000              (1, 2)
+     4                 2,500              (4, 2)
+    16                   625             (16, 2)
+    64                   157             (64, 2)</code></pre>
+<p>Day 43 把這叫 work vs depth，Day 64 把它叫 continuous batching。同一個動作，而它自己帶了三 個問題進來。</p>
+<p><strong>副本不會一起結束。</strong> vector env 不能等，所以哪一格結束就當場 reset，於是那一步回傳的 observation 已經屬於下一段 episode：</p>
+<pre><code>if te or tr:
+    info = dict(info, final_observation=o,
+                terminated=te, truncated=tr)
+    o = e.reset()[0]                 # autoreset: a new episode</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2071%20-%20environment%20interfaces%20and%20vectorized%20rollout/imgs/day71_3.png">
+<p>3,200 個 transition 的 rollout 裡有 8.25% 是這樣交出來的，而且<strong>兩種結束錯的方式不一樣</strong>：227 個 truncated 的正解是從 <code>final_observation</code> bootstrap（那個 key 就是為此存在），改用 reset 後的格子 平均差 0.510、最糟 0.836；37 個 terminated 的正解是 0，而 <code>reset()</code> 永遠回到同一格，所以每一個都 剛好差 <code>gamma * V(start)</code> = 0.0618。兩種的症狀一樣：價值函數在每個 episode 結束的地方都錯——而那 裡剛好就是有意思的狀態所在。</p>
+<p><strong>同步的 batch 只能用最慢那個副本的速度前進。</strong> 當四分之一的步要花三個單位而不是一個，64 個 副本裡「最慢的那個」幾乎永遠是貴的那種，於是 <strong>50% 的環境時段在空等</strong>。這個上限是算術不是發現 ——期望工作量 1.5 對上「很多副本裡最慢的那個」3——數字真正多講的是「要幾個副本才會到那裡」：16 個 就已經 50%，4 個也浪費了 37%。（這裡量的是工作單位不是秒——共用機器的時鐘不算量測。）</p>
+<p><strong>而且 buffer 有一條必須活下來的時間軸。</strong> 收集器交出來的是 <code>(T, N)</code>——時間在前、環境在後 ——因為 return、n-step target、GAE 全都要沿著它往回走：</p>
+<pre><code>for t in reversed(range(horizon)):
+    run_m = R[t] + GAMMA * run_m * (1.0 - D[t])
+    run_l = R[t] + GAMMA * run_l
+    masked[t] = run_m
+    leaky[t] = run_l</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2071%20-%20environment%20interfaces%20and%20vectorized%20rollout/imgs/day71_4.png">
+<p>把 <code>(1 - D[t])</code> 拿掉，下一段 episode 的獎勵就會沿著折扣往回漏，記到一段早就結束的 episode 頭上：(32, 8) 的 buffer 裡有 14 個 episode 邊界，拿掉 mask 之後 <strong>256 個 return 裡有 167 個 （65%）是錯的</strong>，最大差 0.526。攤平成 <code>(256,)</code> 永遠是最後一步，不是第一步。</p>
+<h2>四個不會報錯的壞法</h2>
+<p><strong>只有一個 <code>done</code>。</strong> 它會讓 start state 的價值連正負號都反過來，而且只在時鐘夠短的時候才 看得出來。</p>
+<p><strong>所有東西共用一個種子。</strong> 環境跟 policy 共用會改掉 dynamics；副本之間共用會讓一個 batch 變成一條軌跡。</p>
+<p><strong>相信終止那一步回傳的 observation。</strong> 8.25% 的 transition 會從一段它沒看過的 episode bootstrap——truncated 的差 0.510，terminated 的每一個都差 0.0618。</p>
+<p><strong>算 return 之前先攤平。</strong> 時間軸是唯一知道 episode 在哪裡結束的東西。</p>
+<p>這四個都百分之百可重現、每次跑都一樣、沒有例外也沒有警告。這就是介面 bug 的樣子，也是為什麼 這一天要排在演算法前面。</p>
+<h2>真實世界裡長什麼樣</h2>
+<p>Gymnasium 的 <code>reset -&gt; (obs, info)</code> 與 <code>step -&gt; (obs, reward, terminated, truncated, info)</code> 就是這份程式的介面；五元組之所以存在，正是因為只有一個 <code>done</code> 的四元組有歧義，而上面那張表 就是「為什麼值得改 API」的那個量測。</p>
+<p>vector env 是 <code>SyncVectorEnv</code> 與 <code>AsyncVectorEnv</code>、把 step 迴圈寫成 C++ 的 EnvPool，以及 Isaac Gym／Brax／Madrona 這類 GPU 模擬器——幾千個副本在加速器裡面走，observation 根本不出來。 收集器則是 TorchRL 的 collector 與 TensorDict、CleanRL 直接寫成 <code>(T, N)</code> 的 buffer、RLlib 的 SampleBatch；名字不管怎麼取，它就是那個「擁有時間軸」的東西。</p>
+<p>還有之後最重要的那個版本：當環境是一台推論伺服器的時候，<code>step</code> 就是一次生成請求，而 vector env 就是伺服器自己的 continuous batching。這份程式裡的介面會原封不動出現在那裡，只是格子換成 token。</p>
+<p>明天是第一個真正的演算法：multi-armed bandit——沒有狀態可言，唯一的問題是要探索多少。</p>
+<p>可以直接跑的模組、notebook，以及一頁把上面全部動起來的互動頁面都在 repo 裡： <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2071%20-%20environment%20interfaces%20and%20vectorized%20rollout">day 71 on GitHub</a></p>
+</body>
+</html>
