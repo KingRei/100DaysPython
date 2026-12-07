@@ -80,9 +80,9 @@ def fig1():
         x += seg
     text(ax, 4.9, 3.55, '%s tokens after %d turns' % (f"{C.total_tokens(ITEMS):,}",
          W['cfg']['turns']), size=12, color=CYAN, glowing=False)
-    text(ax, 4.9, 0.85, 'the system prompt everyone argues about is the %.0f%% on '
-         'the right' % (100 * COMP[-1]['share']), size=11.5, color=GREY_L,
-         glowing=False)
+    text(ax, 4.9, 0.85, 'the system prompt - the part prompt engineering '
+         'rewrites all day - is the %.0f%% on the right'
+         % (100 * COMP[-1]['share']), size=11.5, color=GREY_L, glowing=False)
     save(fig, os.path.join(HERE, 'day69_1.png'))
 
 

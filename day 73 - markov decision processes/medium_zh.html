@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>Day 73 — Markov decision process（MDP）：規則已知時，最好的計畫是算出來的</title>
+<style>
+body   { max-width: 46rem; margin: 3rem auto; padding: 0 1.5rem;
+         font-family: Georgia, 'Times New Roman', serif; font-size: 20px;
+         line-height: 1.7; color: #191919; background: #fff; }
+h1     { font-size: 2.1em; line-height: 1.2; margin: 0 0 .6em; }
+h2     { font-size: 1.5em; line-height: 1.3; margin: 1.8em 0 .4em; }
+h3     { font-size: 1.2em; margin: 1.5em 0 .3em; }
+p      { margin: 0 0 1.2em; }
+a      { color: #191919; }
+img    { max-width: 100%; display: block; margin: 1.6em auto; }
+pre    { background: #f2f2f2; border-radius: 4px; padding: 1em 1.2em;
+         overflow-x: auto; font-size: 15px; line-height: 1.5;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; }
+code   { background: #f2f2f2; padding: .1em .35em; border-radius: 3px;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; font-size: .85em; }
+pre code { background: none; padding: 0; font-size: inherit; }
+blockquote { border-left: 3px solid #191919; margin: 0 0 1.2em; padding-left: 1.2em;
+             font-style: italic; }
+hr     { border: none; border-top: 1px solid #ddd; margin: 2.5em 0; }
+li     { margin: .3em 0; }
+</style>
+</head>
+<body>
+<h1>Day 73 — Markov decision process（MDP）：規則已知時，最好的計畫是算出來的</h1>
+<p>程式碼：<a href="https://github.com/KingRei/100DaysPython/tree/master/day%2073%20-%20markov%20decision%20processes">day 73 on GitHub</a></p>
+<p><em>100 Days of Python - day 73</em></p>
+<p>結冰的路面上走回家。近的那條沿著一段石階的上緣走，遠的那條多花兩分鐘。你對自己的腳步沒有 十足把握——大部分時候踩到你想踩的地方，偶爾不是——而你會在不特別思考的情況下做出取捨：繞路 要付多少、摔下去有多慘、滑一下的機率有多大。</p>
+<p>今天要做的，是把這個答案<strong>算出來</strong>而不是用感覺的，而且是在一個小到可以算出精確答案的世界 上。</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2073%20-%20markov%20decision%20processes/imgs/day73_overview.png">
+<h2>它在強化學習裡的位置</h2>
+<p><strong>Markov decision process</strong> 是整個強化學習書寫用的那個框架：一組狀態、一組動作、一條轉移 規則 <code>P(s&#x27; | s, a)</code>、一個獎勵 <code>R(s, a)</code>，加上一個折扣 <code>gamma</code>。Markov 這個字是一個承諾——你 會落到哪裡只取決於你現在站的格子和你選的動作，<strong>跟你是怎麼走到這裡的無關</strong>。Day 71 的環境 介面是一個你只能戳的 MDP；Day 72 的 bandit 則是一個只有一個狀態的 MDP。</p>
+<p>今天跟後面每一天的差別只有一個：<strong>規則是直接以表格的形式交給你的</strong>。手上有 <code>P</code> 跟 <code>R</code> 的 時候，找最佳策略是線性代數——沒有探索、沒有抽樣、沒有學習率。所以這一天有兩個任務：</p>
+<p><strong>它是那把尺。</strong> 明天的 Monte Carlo、之後的 TD learning、Q-learning 以及再後面全部，都是在 <strong>沒人給表格</strong>的情況下找同一個 <code>V*</code> 跟同一個策略。要知道它們有沒有成功，唯一的辦法就是跟今 天算出來的東西比。</p>
+<p><strong>它也是之後每一條更新式的形狀。</strong> 今天的核心是這一行：</p>
+<pre><code>V(s) &lt;- max_a ( R(s,a) + gamma * sum_s&#x27; P(s&#x27;|s,a) V(s&#x27;) )</code></pre>
+<p>把對 <code>s&#x27;</code> 的加總換成「你實際上走到的那一個 <code>s&#x27;</code>」之後，就不能再直接指派了——一個樣本是有雜訊 的，所以改成<strong>往那個方向走一小步</strong>：</p>
+<pre><code>V(s) &lt;- V(s) + alpha * ( r + gamma * V(s&#x27;) - V(s) )      # TD(0)</code></pre>
+<p>同一條式子少了兩樣東西：期望值（換成一個樣本，而 <code>alpha</code> 就是用來把雜訊平均掉的），以及 <code>max</code>（TD(0) 是在評估你正在跑的那個策略；把 max 加回下一個狀態上就是 Q-learning）。同一行， 資訊變少。</p>
+<p>而 Part 10 後面之所以還有那麼多天，原因是這張表有 <code>|S| x |A| x |S|</code> 個數字。在這裡是 484 個；19x19 的圍棋則比可觀測宇宙的原子還多，所以今天之後的每一天，都是在想辦法不要把它寫 下來。</p>
+<h2>這個世界，以及「知道規則」是什麼意思</h2>
+<p>三列四行、一道牆、一個 +1 跟緊鄰著它的 -1，再加上一塊不配合的地板：你有 80% 真的走到想走 的方向，左右各 10%。</p>
+<pre><code>def transition(s, a, slip=SLIP):
+    &quot;&quot;&quot;The floor is slippery: `slip` of the time you go sideways instead.&quot;&quot;&quot;
+    out = {}
+    for b, p in ((a, 1 - slip), ((a - 1) % 4, slip / 2), ((a + 1) % 4, slip / 2)):
+        nxt = move(s, b)
+        out[nxt] = out.get(nxt, 0.0) + p
+    return list(out.items())</code></pre>
+<p>把這件事寫成兩個陣列，就是這一天跟接下來二十天的全部差別：</p>
+<pre><code>def model(slip=SLIP, step_cost=STEP_COST):
+    &quot;&quot;&quot;The whole MDP as two arrays: `P[s, a, s&#x27;]` and `R[s, a]`.&quot;&quot;&quot;
+    P = np.zeros((N, 4, N))
+    R = np.zeros((N, 4))
+    for s in S:
+        i = SID[s]
+        if s in TERMINAL:
+            continue                       # absorbing: no actions, no reward
+        for a in range(4):
+            for nxt, p in transition(s, a, slip):
+                R[i, a] += p * reward(nxt, step_cost)
+                if nxt not in TERMINAL:
+                    P[i, a, SID[nxt]] += p
+    return P, R</code></pre>
+<p>11 個狀態、4 個動作，<code>P</code> 裡 484 個數字、<code>R</code> 裡 44 個。<strong>這份程式完全沒有抽樣</strong>——裡面沒有 episode、沒有 seed，也沒有任何「跑很多次取平均」。</p>
+<h2>一次 backup</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2073%20-%20markov%20decision%20processes/imgs/day73_0.png">
+<p>站在陷阱左邊那一格、選「往上」：80% 的機率到 (0, 2)，那一格值 0.958；10% 原地不動；10% 往旁邊滑進 <strong>-1</strong>。把每個落點用機率加權，「現在拿到的獎勵」加上「落點之後值多少」，加起來 就是 <code>Q(s, &quot;up&quot;) = +0.7003</code>。四個動作裡取最大的，那就是 <code>V(s)</code>。</p>
+<p>整天就是這一行。剩下的都是「怎麼把它套下去」。</p>
+<h2>Value iteration：對每個格子一直套</h2>
+<pre><code>for k in range(1, max_sweeps + 1):
+    Q = R + gamma * P @ V
+    new = Q.max(axis=1)
+    delta = float(np.abs(new - V).max())
+    V = new
+    ...
+    if delta &lt; tol:
+        break</code></pre>
+<p>過程中完全沒有存策略——策略就是數字安定之後那個 <code>max</code> 挑到的東西。</p>
+<pre><code>sweep   max change   V(start)   policy is final
+    1      7.9e-01     -0.040   False
+    2      6.3e-01     -0.080   False
+    5      3.4e-01      0.178   False
+   10      4.5e-02      0.714   False
+   12      1.7e-02      0.737   True
+   20      3.6e-04      0.745   True
+   46      8.1e-13      0.745   True</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2073%20-%20markov%20decision%20processes/imgs/day73_1.png">
+<p><strong>數字到第 46 次掃描才停，策略在第 12 次就定了。</strong>中間那 34 次只是在磨小數點，沒有任何一個 決定因此改變。如果你要的是一個計畫而不是一組估值，用「V 不再變動」當停止條件就是在多做 3.8 倍的工——而課本給的標準停止條件正是這一個。</p>
+<h2>Policy iteration：先精確評估，再貪婪一次</h2>
+<pre><code>pi = np.zeros(N, dtype=int)            # 全部朝「上」
+work, V = 0, None
+for rounds in range(1, max_rounds + 1):
+    V, used = policy_evaluation(pi, gamma, slip, step_cost,
+                                sweeps=eval_sweeps,
+                                V0=V if warm_start else None)
+    work += used
+    new_pi = greedy(V, gamma, slip, step_cost)
+    if np.array_equal(new_pi, pi):
+        return V, pi, rounds, work
+    pi = new_pi</code></pre>
+<p>評估那一步就是 Day 71 的線性解，只是這次對準的是你手上目前這個策略：</p>
+<pre><code>if sweeps is None:
+    A = np.eye(N) - gamma * P_pi
+    if np.linalg.matrix_rank(A) &lt; N:
+        raise np.linalg.LinAlgError(&#x27;improper policy: (I - P_pi) is &#x27;
+                                    &#x27;singular, so this policy never ends&#x27;)
+    return np.linalg.solve(A, r_pi), 1</code></pre>
+<p><strong>5 輪、5 次線性解</strong>，而且它停在<strong>精確</strong>的最佳解而不是某個容忍值以內，因為每一輪不是讓策略 嚴格變好、就是原封不動還回來。這個保證有一個前提值得講出來：起始策略必須是 <strong>proper</strong> 的， 也就是從每一格最後都走得到終止狀態。全部朝「上」是；全部朝「下」不是——最底下那一列會變成一 個出不去的封閉集合，於是沒有任何一格能以機率 1 走到終止狀態，<code>I - gamma*P_pi</code> 變成奇異矩陣， 而 <code>np.linalg.solve</code> 會交回 1e15 等級的值，一聲都不吭：有限、長得很像真的、全是垃圾。那個 rank 檢查就是唯一的防線。起點那一格值 <strong>0.7453</strong>：</p>
+<pre><code> &gt;  &gt;  &gt;  G 
+ ^  #  ^  T 
+ ^  &lt;  &lt;  &lt; </code></pre>
+<p>這個策略平均 <strong>6.7 步</strong>結束一回合，其中 <strong>1.4%</strong> 結束在陷阱裡——兩個數字都是解出來的，不是 模擬出來的：</p>
+<pre><code>A = np.eye(N) - P_live[rows, pi]
+live = np.array([s not in TERMINAL for s in S], dtype=float)
+trap = np.linalg.solve(A, p_trap[rows, pi])
+steps = np.linalg.solve(A, live)</code></pre>
+<p>看右下角、陷阱正下方那一格：它指向<strong>遠離終點</strong>的方向，因為「站在離 -1 只有一次打滑的地方」 值得繞的路，比它省下的那兩步還多。</p>
+<h2>中間那一家，以及它安靜出錯的方式</h2>
+<p>每次改進前只做一次評估 sweep，就是 value iteration；每次都解精確解，就是 policy iteration。 中間全部叫 modified policy iteration，而這個旋鈕看起來是免費的：</p>
+<pre><code>method                            rounds   evaluations   V(start)   worst gap
+value iteration                       46            46     0.7453      0.0000
+modified PI, 1 sweep each              5             5     0.7310      0.1287
+modified PI, 3 sweeps each             3             9     0.7310      0.1287
+modified PI, 10 sweeps each            5            50     0.7453      0.0000
+modified PI, 30 sweeps each            5           117     0.7453      0.0000
+policy iteration (exact solve)         5             5     0.7453      0.0000</code></pre>
+<p>兩欄值，因為一欄不夠。<code>V(起點)</code> 是交回來的策略在「你出發的那一格」值多少；最後一欄是把它放 到<strong>每一格</strong>去量之後，最糟的那一格落後最佳解多少：</p>
+<pre><code>def score(pi):
+    v = policy_evaluation(pi, gamma)[0]                   # 精確解
+    return round(float(v[SID[START]]), 4), round(float((V_star - v).max()), 4)</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2073%20-%20markov%20decision%20processes/imgs/day73_3.png">
+<p><strong>便宜的那幾列是錯的。</strong> 一次 sweep 的版本跑 5 輪就結束，因為「策略沒有再變」——而它沒再變， 只是因為那時候的值太粗，根本分不出哪個動作比較好；迴圈唯一的判斷條件就是「陣列有沒有變」。</p>
+<p>接著把兩欄一起看。在起點那一格，這個策略只落後 0.0143，任何人都會說那是雜訊、直接出貨。但 放到<strong>每一格</strong>去量，最糟的那一格落後 <strong>0.1287</strong>，大了九倍。原因是起點剛好被繞路繞過了這個 策略最爛的那幾格，所以你盯著的那個數字從頭到尾都沒顯示出問題。<strong>只用一個狀態的值替策略打 分，會把大部分的問題藏起來</strong>——這件事對這張格子成立，對一個 benchmark 的平均分也一樣成立。</p>
+<h2>一個數字換掉的是計畫，不只是分數</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2073%20-%20markov%20decision%20processes/imgs/day73_2.png">
+<p>同一張地圖、同一個打滑機率、同一個演算法。唯一變動的是「走一步值多少錢」：</p>
+<pre><code>step cost   steps/ep   ends in the trap    V(start)
+    -0.01      7.7               0.0%      +0.933
+    -0.04      6.7               1.4%      +0.745
+    -0.10      6.4               2.7%      +0.409
+    -0.40      6.4               2.7%      -1.200
+    -2.00      5.0              89.0%      -8.815</code></pre>
+<p><strong>-0.01</strong> 的時候 agent 一點都不急，而陷阱正下方那一格選擇<strong>往下走出格子邊界</strong>：撞邊界只是 留在原地、只花掉 0.01，又 能讓自己離 -1 遠遠的。它平均走 7.7 步，而且從來不會掉下去。</p>
+<p><strong>-2.00</strong> 的時候，走一步比掉進陷阱還痛，於是最佳策略<strong>故意往 -1 衝</strong>：89% 的情況在陷阱裡 結束，只花 5 步。獎勵函數從來沒有說「快點死」，它說的是「一步值 -2.00」，剩下的是算術自己 推出來的。這就是 reward hacking，而且發生在一個小到可以手算的 MDP 裡——它在這裡之所以看得 見，只是因為掉進陷阱的機率被算出來了，而不是留到上線之後才變成一個驚喜。</p>
+<h2>折扣就是一個期限</h2>
+<pre><code>gamma   horizon ~1/(1-g)   sweeps   V(start)   trap     steps
+ 0.50                2.0       32     -0.044   2.6%       6.5
+ 0.90               10.0       37     +0.374   2.7%       6.4
+ 0.99              100.0       44     +0.698   1.4%       6.7
+ 1.00                  -       46     +0.745   1.4%       6.7</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2073%20-%20markov%20decision%20processes/imgs/day73_4.png">
+<p><code>1 / (1 - gamma)</code> 就是這個折扣隱含的視野長度，掃描次數也確實跟著變多（32 到 46）——但遠遠 沒有課本的上界那麼誇張：<code>1/(1-γ)</code> 在這張表裡是 2、10、100、無限大，掃描次數卻只是 32、37、 44、46；把 γ 推到 0.999，γ-contraction 的上界預測 27,394 次，實測還是 46 次。真正決定掃描 次數的是這條鏈被吸收得多快，不是折扣。γ 比較小也就是一個<strong>比較沒耐心</strong>的 agent，而沒耐心會換成風險——但注意陷阱那 一欄<strong>不是單調的</strong>。它不是一個被慢慢轉動的旋鈕：γ=0.50 與 0.90 時策略走陷阱旁邊那條近路 （2.6%、2.7%），γ=0.99 與 1.00 時換成遠的那條（1.4%）。是兩條路線在交換，不是一個連續的刻度。</p>
+<p>還有一個很多人會中的情況：<strong>γ = 1 而且沒有每步成本</strong>。這時候「以機率 1 走到終點」的策略全 都值 1.0，於是動作的值在 <strong>9 個非終止格裡有 7 格完全相等</strong>。所謂「最佳策略」就變成 <code>np.argmax</code> 在 平手時剛好回傳哪一個，而這一次的 tie-break 給出一個要晃 <strong>63.7 步</strong>才結束一回合的策略。63.7 這個數字是 tie-break 的產物——而這正是重點，不是瑕疵：沒有每步成本，這個問題本身就不偏好短 路徑，答案當然也不會。</p>
+<h2>五個不會報錯的壞法</h2>
+<p><strong>評估被截斷，卻還是用「策略不再變」當停止條件。</strong> 它交回來的策略在最糟的那一格落後 0.1287， 而且什麼都不說。</p>
+<p><strong>只用一個狀態的值替策略打分。</strong> 同一個策略在起點只落後 0.0143，在真正要緊的那一格落後 0.1287。</p>
+<p><strong>policy iteration 從一個 improper 的策略出發。</strong> 全部朝「下」會讓評估的線性解變成奇異矩陣， numpy 不會報錯，只會回傳 1e15 等級的值。</p>
+<p><strong>寫完獎勵函數只看分數。</strong> 每步 -2.00 的時候，最佳策略有 89% 的機率故意撞進 -1。agent 沒有 壞掉，它做的正是那些數字要求的事。</p>
+<p><strong>γ = 1 而且等待不花任何代價。</strong> 9 格裡有 7 格完全平手，「最佳」是 <code>argmax</code> 的 tie-break 決定 的：63.7 步而不是 6.7 步。</p>
+<h2>真實世界裡長什麼樣</h2>
+<p>「解得出來的 MDP」到今天還在跑真的東西，只要狀態空間夠小而賭注不小：庫存與排隊策略、設備 維護與汰換排程、選擇權定價的二元樹。而在強化學習內部，<strong>已知模型</strong>正是規劃類方法與世界模型 想要重建出來的東西——重建它的目的，就是為了能做這份程式在做的事。</p>
+<p>代價是那張表。<code>|S| x |A| x |S|</code> 在這裡是 484 個數字，在幾乎其他任何地方都寫不下來；這就是 為什麼接下來幾天改成抽樣而不是掃描，再後面幾天則把 <code>V</code> 這個陣列換成一個函數。</p>
+<p>明天表格就會被拿走：Monte Carlo 與 temporal-difference learning——同一個 backup，但把「對所有 s&#x27; 取期望」換成「抽一個 s&#x27; 出來」。</p>
+<p>可以直接跑的模組、notebook，以及一頁把上面全部動起來的互動頁面都在 repo 裡： <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2073%20-%20markov%20decision%20processes">day 73 on GitHub</a></p>
+</body>
+</html>

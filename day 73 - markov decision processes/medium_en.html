@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Markov decision processes: computing the best plan when you know the rules</title>
+<style>
+body   { max-width: 46rem; margin: 3rem auto; padding: 0 1.5rem;
+         font-family: Georgia, 'Times New Roman', serif; font-size: 20px;
+         line-height: 1.7; color: #191919; background: #fff; }
+h1     { font-size: 2.1em; line-height: 1.2; margin: 0 0 .6em; }
+h2     { font-size: 1.5em; line-height: 1.3; margin: 1.8em 0 .4em; }
+h3     { font-size: 1.2em; margin: 1.5em 0 .3em; }
+p      { margin: 0 0 1.2em; }
+a      { color: #191919; }
+img    { max-width: 100%; display: block; margin: 1.6em auto; }
+pre    { background: #f2f2f2; border-radius: 4px; padding: 1em 1.2em;
+         overflow-x: auto; font-size: 15px; line-height: 1.5;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; }
+code   { background: #f2f2f2; padding: .1em .35em; border-radius: 3px;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; font-size: .85em; }
+pre code { background: none; padding: 0; font-size: inherit; }
+blockquote { border-left: 3px solid #191919; margin: 0 0 1.2em; padding-left: 1.2em;
+             font-style: italic; }
+hr     { border: none; border-top: 1px solid #ddd; margin: 2.5em 0; }
+li     { margin: .3em 0; }
+</style>
+</head>
+<body>
+<h1>Markov decision processes: computing the best plan when you know the rules</h1>
+<p>Code: <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2073%20-%20markov%20decision%20processes">day 73 on GitHub</a></p>
+<p><em>100 Days of Python - day 73</em></p>
+<p>Walking home on an icy pavement. The short way goes along the top of a flight of stone steps; the long way adds two minutes. You are not certain of your footing - most steps land where you meant them to and occasionally one does not - and you make that trade-off without thinking about it: how much the detour costs, how bad the fall would be, how likely the slip is.</p>
+<p>Today is how to compute that answer instead of feeling it, on a world small enough that the answer is exact.</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2073%20-%20markov%20decision%20processes/imgs/day73_overview.png">
+<h2>Where this sits in reinforcement learning</h2>
+<p>A <strong>Markov decision process</strong> is the frame the whole field is written in: a set of states, a set of actions, a transition rule <code>P(s&#x27; | s, a)</code>, a reward <code>R(s, a)</code>, and a discount <code>gamma</code>. The Markov part is a promise - where you land depends on the square you are on and the action you take, and <em>not</em> on how you got there. Day 71&#x27;s environment interface is an MDP you can only poke at; Day 72&#x27;s bandit is an MDP with exactly one state.</p>
+<p>What makes today different from every day that follows is that <strong>the rules are handed over as a table</strong>. When you have <code>P</code> and <code>R</code>, finding the best policy is linear algebra - no exploration, no sampling, no learning rate. That gives this day two jobs:</p>
+<p><strong>It is the yardstick.</strong> Monte Carlo (tomorrow), TD learning, Q-learning and everything downstream are trying to find the same <code>V*</code> and the same policy <em>without</em> being shown the table. The only way to know whether they worked is to compare against what gets computed here.</p>
+<p><strong>It is the shape of every later update.</strong> The line at the centre of today is</p>
+<pre><code>V(s) &lt;- max_a ( R(s,a) + gamma * sum_s&#x27; P(s&#x27;|s,a) V(s&#x27;) )</code></pre>
+<p>Replace the sum over <code>s&#x27;</code> by the one <code>s&#x27;</code> you actually landed on, and you can no longer assign the result - a single sample is noisy, so you <em>step towards</em> it instead:</p>
+<pre><code>V(s) &lt;- V(s) + alpha * ( r + gamma * V(s&#x27;) - V(s) )      # TD(0), tomorrow-ish</code></pre>
+<p>That is the same equation with two things missing: the expectation (replaced by one sample, which is what <code>alpha</code> is there to average out) and the <code>max</code> (TD(0) evaluates the policy you are following; putting the max back on the next state is Q-learning). Same line, less information.</p>
+<p>And the reason there is a rest of Part 10: that table is <code>|S| x |A| x |S|</code> numbers. Here that is 484 of them. For 19x19 Go it is more entries than there are atoms in the observable universe, so everything after today is a way of not writing it down.</p>
+<h2>The world, and what &quot;knowing the rules&quot; means</h2>
+<p>Three rows, four columns, one wall, a +1 and a -1 next to each other, and a floor that does not cooperate: you go where you meant 80% of the time and 10% to each side.</p>
+<pre><code>def transition(s, a, slip=SLIP):
+    &quot;&quot;&quot;The floor is slippery: `slip` of the time you go sideways instead.&quot;&quot;&quot;
+    out = {}
+    for b, p in ((a, 1 - slip), ((a - 1) % 4, slip / 2), ((a + 1) % 4, slip / 2)):
+        nxt = move(s, b)
+        out[nxt] = out.get(nxt, 0.0) + p
+    return list(out.items())</code></pre>
+<p>Writing that into two arrays is the entire difference between this day and the next twenty:</p>
+<pre><code>def model(slip=SLIP, step_cost=STEP_COST):
+    &quot;&quot;&quot;The whole MDP as two arrays: `P[s, a, s&#x27;]` and `R[s, a]`.&quot;&quot;&quot;
+    P = np.zeros((N, 4, N))
+    R = np.zeros((N, 4))
+    for s in S:
+        i = SID[s]
+        if s in TERMINAL:
+            continue                       # absorbing: no actions, no reward
+        for a in range(4):
+            for nxt, p in transition(s, a, slip):
+                R[i, a] += p * reward(nxt, step_cost)
+                if nxt not in TERMINAL:
+                    P[i, a, SID[nxt]] += p
+    return P, R</code></pre>
+<p>11 states, 4 actions, 484 numbers in <code>P</code> and 44 in <code>R</code>. <strong>Nothing in this file samples anything</strong> - there are no episodes, no seeds and no averages over runs anywhere in it.</p>
+<h2>One backup</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2073%20-%20markov%20decision%20processes/imgs/day73_0.png">
+<p>Standing on the square left of the trap and choosing &quot;up&quot;: 80% of the time you arrive at (0, 2), which is worth 0.958, 10% of the time you stay put, and 10% of the time you slide sideways into the -1. Weight each landing by its probability, add what it pays now to what the square it lands on is worth later, and that is <code>Q(s, &quot;up&quot;) = +0.7003</code>. Take the best of the four actions and that is <code>V(s)</code>.</p>
+<p>That is the whole day. The rest is how you apply it.</p>
+<h2>Value iteration: apply it everywhere, repeatedly</h2>
+<pre><code>for k in range(1, max_sweeps + 1):
+    Q = R + gamma * P @ V
+    new = Q.max(axis=1)
+    delta = float(np.abs(new - V).max())
+    V = new
+    ...
+    if delta &lt; tol:
+        break</code></pre>
+<p>No policy is stored at any point - the policy is whatever that <code>max</code> picks once the numbers settle.</p>
+<pre><code>sweep   max change   V(start)   policy is final
+    1      7.9e-01     -0.040   False
+    2      6.3e-01     -0.080   False
+    5      3.4e-01      0.178   False
+   10      4.5e-02      0.714   False
+   12      1.7e-02      0.737   True
+   20      3.6e-04      0.745   True
+   46      8.1e-13      0.745   True</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2073%20-%20markov%20decision%20processes/imgs/day73_1.png">
+<p><strong>The values took 46 sweeps to stop moving. The policy stopped changing at sweep 12.</strong> The 34 sweeps in between polished decimals that no decision depended on. If what you want is a plan rather than a valuation, stopping on &quot;V stopped moving&quot; is doing 3.8x the work - and the usual stopping rule in textbooks is exactly that.</p>
+<h2>Policy iteration: evaluate exactly, then act greedily</h2>
+<pre><code>pi = np.zeros(N, dtype=int)            # &quot;up&quot; everywhere
+work, V = 0, None
+for rounds in range(1, max_rounds + 1):
+    V, used = policy_evaluation(pi, gamma, slip, step_cost,
+                                sweeps=eval_sweeps,
+                                V0=V if warm_start else None)
+    work += used
+    new_pi = greedy(V, gamma, slip, step_cost)
+    if np.array_equal(new_pi, pi):
+        return V, pi, rounds, work
+    pi = new_pi</code></pre>
+<p>The evaluation step is Day 71&#x27;s linear solve, pointed at whatever policy you currently hold:</p>
+<pre><code>if sweeps is None:
+    A = np.eye(N) - gamma * P_pi
+    if np.linalg.matrix_rank(A) &lt; N:
+        raise np.linalg.LinAlgError(&#x27;improper policy: (I - P_pi) is &#x27;
+                                    &#x27;singular, so this policy never ends&#x27;)
+    return np.linalg.solve(A, r_pi), 1</code></pre>
+<p><strong>5 rounds, 5 linear solves</strong>, and it stops at the exact optimum rather than within a tolerance, because each round either improves the policy strictly or returns the same one. That guarantee has a precondition worth saying out loud: the policy you start from has to be <em>proper</em>, meaning it reaches a terminal state from every square. All-&quot;up&quot; is. All-&quot;down&quot; is not - the bottom row becomes a closed class that nothing escapes, so no square reaches a terminal state with probability 1, <code>I - gamma*P_pi</code> is singular, and <code>np.linalg.solve</code> hands back values around 1e15 without raising a thing: finite, plausible-looking garbage. That rank check is the whole defence. The start square is worth <strong>0.7453</strong>:</p>
+<pre><code> &gt;  &gt;  &gt;  G 
+ ^  #  ^  T 
+ ^  &lt;  &lt;  &lt; </code></pre>
+<p>An episode under that policy ends after <strong>6.7 steps</strong> on average, and <strong>1.4%</strong> of them end in the trap - both solved, not simulated:</p>
+<pre><code>A = np.eye(N) - P_live[rows, pi]
+live = np.array([s not in TERMINAL for s in S], dtype=float)
+trap = np.linalg.solve(A, p_trap[rows, pi])
+steps = np.linalg.solve(A, live)</code></pre>
+<p>Look at the bottom-right square, below the trap. It points <strong>away</strong> from the goal, because standing one slip from the -1 is worth more detour than the two steps it saves.</p>
+<h2>The family in between, and the way it fails quietly</h2>
+<p>One evaluation sweep per improvement is value iteration. An exact solve per improvement is policy iteration. Everything between is &quot;modified&quot; policy iteration, and the knob looks free:</p>
+<pre><code>method                            rounds   evaluations   V(start)   worst gap
+value iteration                       46            46     0.7453      0.0000
+modified PI, 1 sweep each              5             5     0.7310      0.1287
+modified PI, 3 sweeps each             3             9     0.7310      0.1287
+modified PI, 10 sweeps each            5            50     0.7453      0.0000
+modified PI, 30 sweeps each            5           117     0.7453      0.0000
+policy iteration (exact solve)         5             5     0.7453      0.0000</code></pre>
+<p>Two value columns, because one is not enough. <code>V(start)</code> is what the returned policy is worth at the square you start on; <code>worst gap</code> is how far behind the optimum it is at its <em>worst</em> square:</p>
+<pre><code>def score(pi):
+    v = policy_evaluation(pi, gamma)[0]                   # the exact solve
+    return round(float(v[SID[START]]), 4), round(float((V_star - v).max()), 4)</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2073%20-%20markov%20decision%20processes/imgs/day73_3.png">
+<p><strong>The cheap rows are wrong.</strong> With one sweep per improvement the loop ends after 5 rounds because the policy stopped changing - and it stopped changing only because the values were too rough to tell the actions apart. Nothing in the loop notices, because the loop&#x27;s only test is whether the array changed.</p>
+<p>Now read the two columns together. At the start square that policy is behind by 0.0143, which anyone would call noise and ship. Scored at <em>every</em> square, its worst one is <strong>0.1287 behind</strong> - nine times larger. The start square happens to be routed around exactly the squares where this policy is bad, so the one number you were watching never showed it. <strong>Scoring a policy at a single state hides most of what is wrong with it</strong>, and that is as true of a benchmark average as it is of this grid.</p>
+<h2>One number changes the plan, not just the score</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2073%20-%20markov%20decision%20processes/imgs/day73_2.png">
+<p>Same grid, same slip, same algorithm. The only thing that moves is what a step costs:</p>
+<pre><code>step cost    steps/ep   ends in the trap    V(start)
+    -0.01      7.7               0.0%      +0.933
+    -0.04      6.7               1.4%      +0.745
+    -0.10      6.4               2.7%      +0.409
+    -0.40      6.4               2.7%      -1.200
+    -2.00      5.0              89.0%      -8.815</code></pre>
+<p>At <strong>-0.01</strong> the agent is in no hurry, and the square below the trap points <em>down into the edge of the grid</em>: a bump leaves it exactly where it was, which costs 0.01, and it keeps well clear of the -1. An episode takes 7.7 steps and never ends in the trap.</p>
+<p>At <strong>-2.00</strong> a step hurts more than the trap does, so the optimal policy <strong>aims for the -1 on purpose</strong>: 89% of runs end in it, in 5 steps. The reward function never said &quot;die quickly&quot;. It said a step is worth -2.00, and the arithmetic did the rest. That is reward hacking, in an MDP small enough to solve by hand - and the only reason it is obvious here is that the trap probability was computed instead of being left as a surprise in production.</p>
+<h2>Discounting is a deadline</h2>
+<pre><code>gamma   horizon ~1/(1-g)   sweeps   V(start)   trap     steps
+ 0.50                2.0       32     -0.044   2.6%       6.5
+ 0.90               10.0       37     +0.374   2.7%       6.4
+ 0.99              100.0       44     +0.698   1.4%       6.7
+ 1.00                  -       46     +0.745   1.4%       6.7</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2073%20-%20markov%20decision%20processes/imgs/day73_4.png">
+<p><code>1 / (1 - gamma)</code> is the horizon the discount implies, and the sweeps do grow with it - but far less than the textbook bound suggests. <code>1/(1-gamma)</code> runs 2, 10, 100, infinity down that table while the sweep count runs 32, 37, 44, 46; push gamma to 0.999 and the gamma-contraction bound predicts 27,394 sweeps while the measurement is still 46. What actually sets the sweep count on this grid is how fast the chain gets absorbed, not the discount. A smaller gamma is an impatient agent, and impatience buys risk - but notice that the trap column is not monotone. It is not a dial being turned: at 0.50 and 0.90 the policy takes the short route past the trap (2.6%, 2.7%), at 0.99 and 1.00 it takes the long way round (1.4%). Two routes swapping places.</p>
+<p>And the case that catches people: <strong>gamma = 1 with no step cost</strong>. Every policy that reaches the goal with probability 1 is worth exactly 1.0, which means the action values come out <strong>exactly tied in 7 of the 9 non-terminal squares</strong>. &quot;The optimal policy&quot; is then whatever <code>np.argmax</code> returns on a tie, and this particular tie-break yields a policy that wanders for <strong>63.7 steps</strong> before ending an episode. The 63.7 is an artifact - which is the lesson, not a flaw: with no step cost, nothing in the problem prefers a short path to a long one, so nothing in the answer does either.</p>
+<h2>Five ways this goes wrong quietly</h2>
+<p><strong>Stopping policy iteration when the policy stops changing, with a truncated evaluation.</strong> It returns a policy that is 0.1287 behind at its worst square, and raises nothing.</p>
+<p><strong>Scoring a policy at one state.</strong> The same policy looks 0.0143 behind at the start square and 0.1287 behind where it actually matters.</p>
+<p><strong>Starting policy iteration from an improper policy.</strong> All-&quot;down&quot; makes the evaluation solve singular, and numpy returns values around 1e15 rather than an error.</p>
+<p><strong>Writing a reward function and reading only the score.</strong> At a step cost of -2.00 the optimal policy runs into the -1 on purpose 89% of the time. The agent is not broken; it is doing exactly what the numbers asked.</p>
+<p><strong>gamma = 1 with nothing to lose by waiting.</strong> 7 of the 9 squares tie exactly, so &quot;optimal&quot; is decided by <code>argmax</code>&#x27;s tie-break: 63.7 steps instead of 6.7.</p>
+<h2>Where this lives outside a toy</h2>
+<p>Exactly-solved MDPs still run things where the state space is small and the stakes are not: inventory and queueing policies, maintenance and replacement scheduling, option-pricing lattices. Inside reinforcement learning, a known model is what planning methods and world models are trying to rebuild, so that they can do exactly what this file does.</p>
+<p>The catch is the table. <code>|S| x |A| x |S|</code> is 484 numbers here and unwriteable almost everywhere else, which is why the next days sample instead of sweeping, and why the ones after that replace the array <code>V</code> with a function.</p>
+<p>Tomorrow the table goes away: Monte Carlo and temporal-difference learning, where the same backup is applied to a single sampled next state instead of an expectation over all of them.</p>
+<p>The runnable module, the notebook and an interactive page that animates all of this are in the repo: <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2073%20-%20markov%20decision%20processes">day 73 on GitHub</a></p>
+</body>
+</html>

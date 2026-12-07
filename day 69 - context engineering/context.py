@@ -525,11 +525,12 @@ def main():
     tool = [r for r in rows if r['part'] == 'tool_result'][0]
     print('  **%.0f%% of this window is tool output**, and almost none of it will'
           % (100 * tool['share']))
-    print('  ever be read again.  The prompt everybody argues about - the system')
-    print('  message - is %.0f%%.  Before optimising a single word of it, notice'
+    print('  ever be read again.  The system prompt - the part that prompt')
+    print('  engineering spends almost all of its effort on, rewriting the')
+    print('  wording, the role and the rules - is %.0f%%.  Before optimising a'
           % (100 * [r for r in rows if r['part'] == 'system'][0]['share']))
-    print('  that the thing filling the window is the transcript of what the')
-    print('  agent already did.\n')
+    print('  single word of it, notice that what actually fills the window is')
+    print('  the transcript of what the agent already did.\n')
     print('  The trigger people quote comes from the same arithmetic: with a')
     print('  %s-token window and %s reserved for the reply and the next few'
           % (f"{cfg['window']:,}", f"{cfg['reserve']:,}"))

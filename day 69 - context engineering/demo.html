@@ -302,8 +302,8 @@ function whereFrames(){
           panels:[{lbl:'tool output', chips:[chip(PCT(COMP[0].share), 'hot')]},
                   {lbl:'system prompt', chips:[chip(PCT(COMP[5].share), 'dim')]},
                   {lbl:'total', chips:[chip(NUM(CFG.total), 'ok')]}],
-          msg:{zh:'**' + PCT(COMP[0].share) + ' 的 window 是工具輸出**，而且幾乎不會再被讀第二次。大家吵了半天的 system prompt 只佔 ' + PCT(COMP[5].share) + '。在動那段文字的一個字之前，先看清楚：把 window 塞滿的是「agent 自己做過的事的逐字稿」。而那個常被引用的觸發點就是這個算術——' + NUM(CFG.window) + ' 的 window 扣掉 ' + NUM(CFG.reserve) + ' 的保留，壓縮必須在 ' + NUM(CFG.trigger) + ' 觸發。',
-               en:'**' + PCT(COMP[0].share) + ' of this window is tool output**, and almost none of it will be read again. The system prompt everyone argues about is ' + PCT(COMP[5].share) + '. Before editing a single word of it, notice what is actually filling the window: the transcript of what the agent already did. And the trigger people quote is just arithmetic - a ' + NUM(CFG.window) + '-token window minus a ' + NUM(CFG.reserve) + '-token reserve means compaction has to start at ' + NUM(CFG.trigger) + '.'}});
+          msg:{zh:'**' + PCT(COMP[0].share) + ' 的 window 是工具輸出**，而且幾乎不會再被讀第二次。而寫 prompt 的人幾乎所有力氣都花在上面的 system prompt，只佔 ' + PCT(COMP[5].share) + '。在動那段文字的一個字之前，先看清楚：把 window 塞滿的是「agent 自己做過的事的逐字稿」。而那個常被引用的觸發點就是這個算術——' + NUM(CFG.window) + ' 的 window 扣掉 ' + NUM(CFG.reserve) + ' 的保留，壓縮必須在 ' + NUM(CFG.trigger) + ' 觸發。',
+               en:'**' + PCT(COMP[0].share) + ' of this window is tool output**, and almost none of it will be read again. The system prompt - the part prompt engineering rewrites all day - is ' + PCT(COMP[5].share) + '. Before editing a single word of it, notice what is actually filling the window: the transcript of what the agent already did. And the trigger people quote is just arithmetic - a ' + NUM(CFG.window) + '-token window minus a ' + NUM(CFG.reserve) + '-token reserve means compaction has to start at ' + NUM(CFG.trigger) + '.'}});
   return F.list;
 }
 

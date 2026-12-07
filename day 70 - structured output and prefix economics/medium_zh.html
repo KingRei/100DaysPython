@@ -29,8 +29,10 @@ li     { margin: .3em 0; }
 <h1>Day 70 — 結構化輸出與前綴經濟學：agent 可以吐什麼，又必須重送什麼</h1>
 <p>程式碼：<a href="https://github.com/KingRei/100DaysPython/tree/master/day%2070%20-%20structured%20output%20and%20prefix%20economics">day 70 on GitHub</a></p>
 <p><em>100 Days of Python - day 70</em></p>
-<p>同一個 agent 的兩個數字。<strong>它吐出來的 JSON 裡有 63% 的 token 根本不是選擇</strong>——那一步只有一個 合法接續，模型沒有被問過。而<strong>這個 agent 任何一輪送出去的內容有 96% 之前已經送過</strong>——一樣的 system prompt、一樣的工具、一樣的歷史。</p>
-<p>兩個都是對「token 形狀」的約束而不是對模型的約束，兩個都量得出來，而且兩個在你去看之前都 是隱形的。</p>
+<p>一個 agent 整天只做兩件事：<strong>吐 token</strong>，和<strong>重送 token</strong>。今天講的是你可以在這兩件事上各加 一條規則——不是對模型加，是對它周圍的那堆文字加——以及每條規則值多少錢。</p>
+<p><strong>吐出去的那邊。</strong> 直接叫模型給你 JSON 然後祈禱：一個每步有 90% 機率選到合法 token 的模型， 產出的文件只有 <strong>17.5% 會 parse</strong>，因為一份文件是幾十個決定接在一起，錯一個 token 就毀了。 tool call 丟例外、你重試、你付兩次錢。改成<strong>在解碼的時候就照 schema 擋</strong>——把不合法的 token 在取樣前遮掉——就是 <strong>100%，而且是由構造保證的</strong>。同一台機器還會告訴你另一件事：<strong>那些回應 裡有 63% 的 token 根本不是選擇</strong>，那一步只有一個合法接續，所以推論引擎可以不跑模型直接吐出 來。</p>
+<p><strong>送進去的那邊。</strong> 一段 40 輪的 session 每一輪都在重送同樣的開頭，所以<strong>它送出去的東西有 95.9% 之前送過</strong>，供應商直接從快取給你：帳單 105,014 個 token。只要在 system prompt 裡放一個 時鐘——其他字一模一樣——快取就<strong>一次都不會命中</strong>：<strong>767,820，帳單變 7.3 倍</strong>。兩個模型輪流用是 4.1 倍，中途換一次工具集是 1.15 倍。</p>
+<p>這兩半都跟「模型聰不聰明」無關。它們是對文字形狀下的規則，都只要花一個下午，而且都是靜悄悄 的：沒有任何東西會報錯，parse 失敗看起來像運氣不好，帳單翻倍看起來像用量變多。</p>
 <img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2070%20-%20structured%20output%20and%20prefix%20economics/imgs/day70_overview.png">
 <h2>schema 是一台只回答一個問題的機器</h2>
 <p>解碼真正需要 JSON schema 給的只有一件事：<em>到目前為止吐了這些，下一個 token 可以是什麼</em>。</p>

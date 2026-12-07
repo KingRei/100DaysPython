@@ -31,8 +31,8 @@ with it. This day measures the four answers separately: **compress** what is mer
 | tool definitions | 2,600 | 4.5% |
 | system prompt | 1,400 | 2.4% |
 
-**68% of this window is tool output** and almost none of it will be read again. The
-prompt everybody argues about is 2.4%. The trigger people quote is the same arithmetic:
+**68% of this window is tool output** and almost none of it will be read again. The system
+prompt - the part prompt engineering spends all its effort rewriting - is 2.4%. The trigger people quote is the same arithmetic:
 a 200,000-token window with 13,000 reserved for the reply and the next few tool calls
 means compaction has to fire at 187,000 - not when the window is full, but 13,000 tokens
 before it.
