@@ -33,13 +33,53 @@ li     { margin: .3em 0; }
 <p>That is the entire problem of this day, and it has a name because it is older than computers: ten slot machines, each paying out at a rate you do not know, and a finite number of pulls. Nothing you do changes the machines - there is no state, no transitions, nothing to plan around. The only decision left is how much to spend finding out.</p>
 <p>Two numbers from this file. A policy that always takes the best-looking machine ends up <strong>stuck on a worse one in 87% of runs</strong>. And exploring twice as hard is <strong>free over 200 pulls and costs 1.41x the best over 12,000</strong> - the same setting, two verdicts, which is why you cannot tune it on a short pilot run.</p>
 <img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2072%20-%20multi-armed%20bandits/imgs/day72_overview.png">
+<h2>Where this sits in reinforcement learning</h2>
+<p>A bandit is the smallest reinforcement learning problem there is: <strong>an MDP with exactly one state</strong>. Day 71&#x27;s interface still applies - you act, a reward comes back - except that <code>step()</code> always puts you back where you started, so there is no sequence to plan over and nothing to credit backwards. Everything that makes RL hard has been deleted except one thing, and that one thing is the exploration-exploitation trade-off.</p>
+<p>That makes it the right place to learn three things that come back for the rest of Part 10:</p>
+<p><strong>The exploration rule.</strong> All five rules in the figure above are the same loop with one line changed, and they are literally the lines used later: epsilon-greedy is how DQN explores, the softmax/temperature version is the entropy knob of policy-gradient methods, and UCB is the <code>U</code> in the PUCT formula AlphaZero uses to decide which move to search next.</p>
+<pre><code>if policy == &#x27;random&#x27;:
+    a = rng.integers(0, k, size=runs)
+elif policy in (&#x27;greedy&#x27;, &#x27;optimistic&#x27;):
+    a = _argmax(Q, rng)
+elif policy == &#x27;eps-greedy&#x27;:
+    a = _argmax(Q, rng)
+    explore = rng.random(runs) &lt; eps
+    a = np.where(explore, rng.integers(0, k, size=runs), a)
+...
+elif policy == &#x27;ucb&#x27;:
+    bonus = np.where(N &gt; 0,
+                     c * np.sqrt(np.log(t + 1) / np.maximum(N, 1)),
+                     np.inf)
+    a = _argmax(Q + bonus, rng)
+elif policy == &#x27;thompson&#x27;:
+    a = _argmax(rng.beta(wins, losses), rng)</code></pre>
+<p><strong>The value estimate and its step size.</strong> <code>Q[a] += step * (r - Q[a])</code> is a temporal- difference update with the future deleted. Tomorrow&#x27;s and the next few days&#x27; algorithms are that same line with <code>r + gamma * V(s&#x27;)</code> where the <code>r</code> is.</p>
+<p><strong>Regret as the way to judge.</strong> Most of RL cannot measure regret, because nobody knows the optimal policy; here the best arm is known, so the cost of every decision is exact. The habit is what transfers - always ask what the number is being compared <em>against</em>.</p>
+<p>And what a bandit cannot teach: consequences. Pulling an arm does not change which arms you face next, so there is no delayed reward and no credit assignment. That is exactly what the state brings back tomorrow.</p>
 <h2>A problem small enough to have an exact answer</h2>
 <p>Ten arms, Bernoulli payouts, written down once and never shown to the agent:</p>
 <pre><code>ARMS = np.array([0.50, 0.45, 0.42, 0.40, 0.38,
                  0.35, 0.32, 0.30, 0.25, 0.20])</code></pre>
 <p>Because this file knows those numbers, the cost of every single pull is exact. Choosing the second arm costs 0.05 of expected reward; choosing the last costs 0.30. Add that up over a run and you get <strong>regret</strong>: what the best arm would have paid over the same pulls, minus what the policy actually collected.</p>
 <p>Regret is the metric that makes this day possible. Average reward is useless here - every policy collects between 0.36 and 0.49 per pull over its last 500, and they all look about the same. Regret separates the same policies by a factor of seven.</p>
-<p>Everything below is run 800 times in parallel with numpy, so each number is a mean over 800 independent runs rather than one lucky trajectory.</p>
+<p>The whole simulation is three lines inside a loop - pick, get paid, update - and everything is vectorised across runs, so one call plays 800 independent bandits at once and each number below is a mean over all of them rather than one lucky trajectory:</p>
+<pre><code>rows = np.arange(runs)
+p_win = mu[rows, a]
+r = (rng.random(runs) &lt; p_win).astype(float)
+
+N[rows, a] += 1
+step = alpha if alpha is not None else 1.0 / N[rows, a]
+Q[rows, a] += step * (r - Q[rows, a])
+wins[rows, a] += r
+losses[rows, a] += 1 - r
+
+total_regret += mu.max(axis=1) - p_win</code></pre>
+<p>That last line is the ruler: <code>mu.max(axis=1)</code> is what the best arm would have paid on this step and <code>p_win</code> is what the chosen arm was expected to pay, so the difference is what the choice cost - in expectation, not in realised noise, which is why the curves are smooth.</p>
+<p>Ties matter more than they look, so they are broken at random rather than by index:</p>
+<pre><code>def _argmax(values, rng):
+    &quot;&quot;&quot;argmax with ties broken at random, vectorised over runs.&quot;&quot;&quot;
+    jitter = rng.random(values.shape) * 1e-9
+    return np.argmax(values + jitter, axis=1)</code></pre>
 <h2>Greedy: the first few pulls decide the rest of the run</h2>
 <p>Greedy takes the arm with the best estimate so far. All estimates start at zero, so the first arm that pays anything becomes &quot;the best&quot;, and greedy never looks anywhere else:</p>
 <pre><code>elif policy in (&#x27;greedy&#x27;, &#x27;optimistic&#x27;):
@@ -60,6 +100,13 @@ Q[rows, a] += step * (r - Q[rows, a])</code></pre>
 <pre><code>a = _argmax(Q, rng)
 explore = rng.random(runs) &lt; eps
 a = np.where(explore, rng.integers(0, k, size=runs), a)</code></pre>
+<p>The three columns below are one run per epsilon, read at three points of the same curve rather than three separate experiments with three sets of noise:</p>
+<pre><code>for e in values:
+    r = play(&#x27;eps-greedy&#x27;, runs=runs, horizon=max(checkpoints), seed=seed,
+             eps=e)
+    row = {&#x27;eps&#x27;: e}
+    for t in checkpoints:
+        row[&#x27;regret_%d&#x27; % t] = round(float(r[&#x27;regret_at&#x27;][t - 1]), 1)</code></pre>
 <pre><code>eps    regret @200   regret @3,000   regret @12,000
 0.00          24.2           362.7           1450.5
 0.02          22.0           161.1            399.7
@@ -107,6 +154,12 @@ ucb c=0.3                      61.7     0.875   0.146     1.30
 thompson                      105.2     0.860   0.051     1.32</code></pre>
 <img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2072%20-%20multi-armed%20bandits/imgs/day72_1.png">
 <p><code>growth</code> is regret at 3,000 divided by regret at 1,500. A policy that keeps paying the same price per pull doubles its regret when the run doubles. Random sits at 2.00, which is arithmetic rather than a finding - by construction it pays the mean gap on every pull - and greedy lands at 2.00 too, which <em>is</em> a measurement: that is what locking in looks like. UCB and Thompson are at 1.30 and 1.32, because <strong>they stop paying once they are confident</strong>, which is what sub-linear regret looks like on a graph instead of in a theorem.</p>
+<p>The crossover is worth computing rather than eyeballing, because &quot;overtakes&quot; has to mean &quot;and never loses the lead again&quot;:</p>
+<pre><code>def crossover(a, b):
+    &quot;&quot;&quot;The step after which `a` is never cheaper than `b` again.&quot;&quot;&quot;
+    d = np.asarray(a[&#x27;regret_at&#x27;]) - np.asarray(b[&#x27;regret_at&#x27;])
+    after = np.minimum.accumulate(d[::-1])[::-1] &gt; 0
+    return int(np.argmax(after)) + 1 if after.any() else None</code></pre>
 <p>Which also means the ranking depends on when you look. At pull 1,000 epsilon-greedy is cheaper than Thompson (58 against 64); Thompson overtakes it for good at around <strong>pull 1,950</strong> - the exact step moves by a couple of hundred with the seed - and then the gap widens. If the comparison had stopped at a thousand pulls it would have concluded the opposite.</p>
 <h2>The temperature in your sampler is this same knob</h2>
 <p>Softmax action selection picks arm i with probability proportional to <code>exp(Q_i / tau)</code>:</p>

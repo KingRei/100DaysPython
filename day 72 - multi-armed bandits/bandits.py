@@ -327,12 +327,16 @@ def main():
     print('  Greedy always takes the arm with the best estimate so far.  With')
     print('  estimates starting at zero, the first arm that pays anything')
     print('  becomes the best arm, and greedy never looks anywhere else:\n')
-    print('    runs that end up stuck on a worse arm   **%.1f%%**'
+    print('    runs whose most-pulled arm is not the best   **%.1f%%**'
           % (100 * g['worse_on_top']))
-    print('    share of pulls on the best arm          %.1f%%'
+    print('    share of the last 200 pulls on the best arm   %.1f%%'
           % (100 * g['optimal_end']))
-    print('    regret over %s pulls                  %.0f\n'
+    print('    regret over %s pulls                        %.0f\n'
           % (f"{horizon:,}", g['regret']))
+    print('  For greedy that first row really is being stuck: the most-pulled')
+    print('  arm is the first arm that ever paid, in every single run.  (For a')
+    print('  policy that keeps exploring the same column means something much')
+    print('  weaker, so there it is the regret column that matters.)\n')
     print('  Nothing is broken.  Every one of those runs is doing exactly what')
     print('  it was told - **the failure is that it was never told to check**.\n')
 
@@ -379,9 +383,12 @@ def main():
           % 1.0)
     print('  actually pay on average - and greedy explores by itself: every')
     print('  arm it tries disappoints, so it moves on to one it has not tried')
-    print('  yet.  No randomness anywhere, %.1f%% of pulls on the best arm'
+    print('  yet.  There is no exploration rule at all - no epsilon, no')
+    print('  sampling - and %.1f%% of its last 200 pulls still land on the best'
           % (100 * o['optimal_end']))
-    print('  against greedy\'s %.1f%%.\n' % (100 * by['greedy']['optimal_end']))
+    print('  arm against greedy\'s %.1f%%.  (Ties are broken at random, which'
+          % (100 * by['greedy']['optimal_end']))
+    print('  decides the order the arms get burned through, not whether.)\n')
     naive = play('optimistic', runs=RUNS_TABLE, horizon=horizon, q0=1.0,
                  seed=1)
     print('  **The catch is the step size.**  With a sample average the first')
@@ -428,8 +435,9 @@ def main():
     print('  draw high; an arm with 200 pulls has a narrow one and draws near')
     print('  its mean.  Exploration falls out of the uncertainty, and the only')
     print('  parameter is the prior.\n')
-    print('    pulls on the best arm   %.1f%%' % (100 * ts['optimal_end']))
-    print('    runs stuck on a worse arm %.1f%%  (greedy: %.1f%%)'
+    print('    last 200 pulls on the best arm  %.1f%%'
+          % (100 * ts['optimal_end']))
+    print('    runs with a worse arm on top    %.1f%%  (greedy: %.1f%%)'
           % (100 * ts['worse_on_top'], 100 * by['greedy']['worse_on_top']))
     print('    regret                  %.0f\n' % ts['regret'])
 
@@ -459,9 +467,10 @@ def main():
     print('  Which also means the ranking depends on when you look.  At pull')
     print('  1,000 eps-greedy is cheaper than Thompson (%.0f against %.0f);'
           % (eg['regret_at'][999], ts['regret_at'][999]))
-    print('  **by pull %s Thompson has overtaken it for good** and the gap'
+    print('  **Thompson overtakes it for good at around pull %s** - the exact'
           % f"{cross:,}")
-    print('  only widens: %.0f against %.0f at the end.\n'
+    print('  step moves by a couple of hundred with the seed - and from there')
+    print('  the gap only widens: %.0f against %.0f at the end.\n'
           % (ts['regret'], eg['regret']))
 
     # --------------------------------------------------------------- 7
@@ -493,9 +502,9 @@ def main():
     print('  equally, which is exactly right when nothing moves and exactly')
     print('  wrong when something does.  A constant step size keeps a moving')
     print('  average instead: it forgets on purpose.\n')
-    print('  Read the `optimal` column, not the reward one - under drift the')
-    print('  arms wander, so the achievable reward is not the same number in')
-    print('  the two worlds and only the share of best-arm pulls compares.')
+    print('  Read the `optimal_end` column, not the reward one - under drift')
+    print('  the arms wander, so the achievable reward is not the same number')
+    print('  in the two worlds and only the share of best-arm pulls compares.')
     print('  Stationary: sample average %.1f%% against %.1f%%.  Drifting: it'
           % (100 * drows[0]['optimal_end'], 100 * drows[2]['optimal_end']))
     print('  reverses, %.1f%% against %.1f%%.  **Neither estimator is right;'
@@ -506,8 +515,9 @@ def main():
     # --------------------------------------------------------------- 9
     head(9, 'Four ways this goes wrong quietly')
     print('  1. Tuning the exploration rate on a horizon you will not run.')
-    print('     Section 3: the best epsilon over 200 pulls is not the best')
-    print('     one over %s, and nothing warns you.\n' % f"{horizon:,}")
+    print('     Section 3: eps=0.20 is free over 200 pulls and costs %.2fx the'
+          % bs[2]['cost_of_0.20'])
+    print('     best over %s, and nothing warns you.\n' % f"{checks[2]:,}")
     print('  2. Judging a policy by average reward.  All seven policies here')
     print('     collect between %.2f and %.2f per pull; regret separates them'
           % (min(r['reward_at'][-500:].mean() for r in results),

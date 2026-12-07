@@ -24,68 +24,69 @@ CROSS = B.crossover(BY['eps-greedy'], BY['thompson'])
 
 
 def overview():
-    """One picture for the whole article: the choice, and what it costs."""
-    fig, ax = canvas(12.6, 6.9, xlim=(0, 12.6), ylim=(0.95, 7.6))
-    text(ax, 6.3, 7.25, 'the cost of finding out, measured against the arm '
-         'you would have picked knowing everything', size=14)
+    """The algorithm at a glance: one loop, and the one line that differs."""
+    fig, ax = canvas(12.6, 7.2, xlim=(0, 12.6), ylim=(0.35, 7.6))
+    text(ax, 6.3, 7.25, 'a bandit is one loop, and every algorithm of the day '
+         'changes exactly one line of it', size=14)
 
-    # ---- left: the problem
-    text(ax, 3.1, 6.6, 'THE CHOICE  -  every single pull', size=12.5,
-         color=AMBER, glowing=False)
-    bx, bw = 0.45, 5.3
-    box(ax, bx, 5.55, bw, 0.78, label=None, fill=NAVY, edge=AMBER, lw=1.6)
-    text(ax, bx + 0.25, 5.94, 'the arm that looks best so far', size=11.5,
-         color=GREY_L, ha='left', glowing=False)
-    text(ax, bx + bw - 0.25, 5.94, 'exploit', size=11, color=AMBER, ha='right',
+    # ---- the loop itself
+    box(ax, 0.60, 5.35, 2.75, 1.05, label=None, fill=NAVY, edge=AMBER, lw=1.8)
+    text(ax, 1.97, 6.08, 'pick an arm', size=12, color=AMBER, glowing=False)
+    text(ax, 1.97, 5.70, 'a = rule(Q, N, t)', size=10.5, color=GREY_L,
          glowing=False)
-    box(ax, bx, 4.65, bw, 0.78, label=None, fill=NAVY, edge=CYAN, lw=1.6)
-    text(ax, bx + 0.25, 5.04, 'an arm you have barely tried', size=11.5,
-         color=GREY_L, ha='left', glowing=False)
-    text(ax, bx + bw - 0.25, 5.04, 'explore', size=11, color=CYAN, ha='right',
-         glowing=False)
-    text(ax, 3.1, 4.15, '10 arms, the best pays %.2f, the agent is never told'
-         % B.MU_STAR, size=10.5, color=GREY_L, glowing=False)
-    text(ax, 3.1, 3.75, 'regret = what the best arm would have paid, minus '
-         'what you took', size=10.5, color=CYAN, glowing=False)
 
-    rows = [('never explore: greedy locks onto a worse arm in %.0f%% of runs'
-             % (100 * BY['greedy']['worse_on_top']),
-             'greedy is not broken - it was never told to check'),
-            ('always explore a little: regret keeps growing, forever',
-             'constant epsilon doubles its regret when the run doubles'),
-            ('explore where you are uncertain: regret grows %.2fx, not 2x'
-             % ROWS[-1]['growth'],
-             'UCB and Thompson stop paying once they are sure')]
-    for i, (big, small) in enumerate(rows):
-        y = 2.95 - i * 0.74
-        box(ax, bx, y, bw, 0.62, label=None, fill=NAVY,
-            edge=RED if i == 0 else (AMBER if i == 1 else TEAL_L), lw=1.3)
-        text(ax, bx + 0.22, y + 0.41, big, size=10.4,
-             color=RED if i == 0 else (AMBER if i == 1 else TEAL_L),
-             ha='left', glowing=False)
-        text(ax, bx + 0.22, y + 0.15, small, size=9.2, color=GREY_L, ha='left',
+    box(ax, 4.95, 5.35, 2.75, 1.05, label=None, fill=NAVY, edge=TEAL, lw=1.8)
+    text(ax, 6.32, 6.08, 'the %d machines' % len(B.ARMS), size=12, color=TEAL_L,
+         glowing=False)
+    text(ax, 6.32, 5.70, 'pays 1 with p = ARMS[a]', size=10.5, color=GREY_L,
+         glowing=False)
+
+    box(ax, 9.30, 5.35, 2.75, 1.05, label=None, fill=NAVY, edge=CYAN, lw=1.8)
+    text(ax, 10.67, 6.08, 'update that arm', size=12, color=CYAN,
+         glowing=False)
+    text(ax, 10.67, 5.70, 'Q[a] += step * (r - Q[a])', size=10.5, color=GREY_L,
+         glowing=False)
+
+    arrow(ax, (3.45, 5.88), (4.85, 5.88), lw=1.6, color=TEAL_L, ms=9)
+    text(ax, 4.15, 6.12, 'a', size=10, color=TEAL_L, glowing=False)
+    arrow(ax, (7.80, 5.88), (9.20, 5.88), lw=1.6, color=CYAN, ms=9)
+    text(ax, 8.50, 6.12, 'r = 0 or 1', size=10, color=CYAN, glowing=False)
+    ax.plot([10.67, 10.67, 1.97, 1.97], [5.35, 4.85, 4.85, 5.35], '-',
+            color=GREY, lw=1.4)
+    arrow(ax, (1.97, 5.05), (1.97, 5.30), lw=1.4, color=GREY, ms=8)
+    text(ax, 6.32, 4.62, 'no state, no transitions: nothing you do changes the '
+         'machines, so the only decision left is which arm', size=10.5,
+         color=GREY_L, glowing=False)
+
+    # ---- the one line that differs
+    text(ax, 6.3, 4.05, 'and `rule` is the whole day', size=12.5, color=AMBER,
+         glowing=False)
+    regret = {r['policy'].split()[0]: r['regret'] for r in ROWS}
+    rules = [('greedy', 'argmax  Q', 'takes the best estimate, never checks',
+              RED),
+             ('eps-greedy', 'argmax  Q,  but random on an eps of the pulls',
+              'explores blindly, and keeps paying for it', AMBER),
+             ('optimistic', 'argmax  Q,  started at %.1f instead of 0' % 1.0,
+              'disappointment does the exploring, no randomness', AMBER),
+             ('ucb', 'argmax  Q + c * sqrt(ln t / n)',
+              'the bonus is how little it knows, and it shrinks', TEAL_L),
+             ('thompson', 'argmax  sample from Beta(wins, losses)',
+              'exploration falls out of the posterior width', TEAL_L)]
+    for i, (key, rule, why, col) in enumerate(rules):
+        y = 3.35 - i * 0.62
+        text(ax, 2.30, y + 0.20, key, size=11, color=col, ha='right',
              glowing=False)
-
-    # ---- right: the measured table
-    text(ax, 9.4, 6.6, 'WHAT IT COSTS  -  %s runs of %s pulls'
-         % (f"{800:,}", f"{HORIZON:,}"), size=12.5, color=TEAL_L,
-         glowing=False)
-    top = max(r['regret'] for r in ROWS)
-    for i, r in enumerate(ROWS):
-        y = 5.95 - i * 0.60
-        good = r['regret'] < 2.0 * min(x['regret'] for x in ROWS)
-        text(ax, 8.05, y + 0.20, r['policy'], size=9.8,
-             color=TEAL_L if good else GREY_L, ha='right', glowing=False)
-        w = max(0.05, 2.6 * r['regret'] / top)
-        box(ax, 8.15, y, w, 0.40, label=None, fill=NAVY,
-            edge=TEAL_L if good else RED, lw=1.4)
-        text(ax, 8.27 + w, y + 0.20, '%.0f' % r['regret'], size=9.8,
-             color=TEAL_L if good else RED, ha='left', glowing=False)
-    text(ax, 9.4, 1.55, 'and eps=0.20 is free at %d pulls but costs %.2fx the '
-         'best by %s' % (CHECKS[0], BEST[2]['cost_of_0.20'], f"{CHECKS[2]:,}"),
-         size=10.2, color=AMBER, glowing=False)
-    text(ax, 6.3, 1.15, 'exploration is not free, and how much to buy depends '
-         'on how long you are staying', size=12.5, color=CYAN)
+        box(ax, 2.45, y, 4.5, 0.44, label=None, fill=NAVY, edge=col, lw=1.3)
+        text(ax, 2.62, y + 0.22, rule, size=10, color=GREY_L, ha='left',
+             glowing=False)
+        text(ax, 7.10, y + 0.22, why, size=9.6, color=GREY_L, ha='left',
+             glowing=False)
+        text(ax, 12.05, y + 0.22, 'regret %.0f' % regret[key], size=10,
+             color=col, ha='right', glowing=False)
+    text(ax, 6.3, 0.55, 'same loop, same %s pulls, same machines - and the '
+         'cheapest rule costs %.0f while the greedy one costs %.0f'
+         % (f"{HORIZON:,}", min(regret.values()), regret['greedy']),
+         size=12, color=CYAN)
     save(fig, os.path.join(HERE, 'day72_overview.png'))
 
 
