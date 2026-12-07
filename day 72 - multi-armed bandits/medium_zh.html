@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>Day 72 — Multi-armed bandit（多臂拉霸）：要花多少代價，去確認有沒有更好的選擇</title>
+<style>
+body   { max-width: 46rem; margin: 3rem auto; padding: 0 1.5rem;
+         font-family: Georgia, 'Times New Roman', serif; font-size: 20px;
+         line-height: 1.7; color: #191919; background: #fff; }
+h1     { font-size: 2.1em; line-height: 1.2; margin: 0 0 .6em; }
+h2     { font-size: 1.5em; line-height: 1.3; margin: 1.8em 0 .4em; }
+h3     { font-size: 1.2em; margin: 1.5em 0 .3em; }
+p      { margin: 0 0 1.2em; }
+a      { color: #191919; }
+img    { max-width: 100%; display: block; margin: 1.6em auto; }
+pre    { background: #f2f2f2; border-radius: 4px; padding: 1em 1.2em;
+         overflow-x: auto; font-size: 15px; line-height: 1.5;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; }
+code   { background: #f2f2f2; padding: .1em .35em; border-radius: 3px;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; font-size: .85em; }
+pre code { background: none; padding: 0; font-size: inherit; }
+blockquote { border-left: 3px solid #191919; margin: 0 0 1.2em; padding-left: 1.2em;
+             font-style: italic; }
+hr     { border: none; border-top: 1px solid #ddd; margin: 2.5em 0; }
+li     { margin: .3em 0; }
+</style>
+</head>
+<body>
+<h1>Day 72 — Multi-armed bandit（多臂拉霸）：要花多少代價，去確認有沒有更好的選擇</h1>
+<p>程式碼：<a href="https://github.com/KingRei/100DaysPython/tree/master/day%2072%20-%20multi-armed%20bandits">day 72 on GitHub</a></p>
+<p><em>100 Days of Python - day 72</em></p>
+<p>公司樓下有一家午餐還可以。不是好吃，是還可以。同一條街上還有九家你一次都沒進去過。每天你 都要選一次，而每天你付的都是兩件事之一：吃一頓普通的，或者花一餐的時間去確認「有沒有更好 的」。</p>
+<p>這就是今天的全部問題，而它有名字，因為它比電腦還老：十台吃角子老虎，每台中獎機率你都不 知道，而你只能拉有限次。你做的事不會改變機器——沒有狀態、沒有轉移、沒有什麼好規劃的。剩下 的唯一決定就是<strong>要花多少去試</strong>。</p>
+<p>這份程式量出來的兩個數字。永遠挑「目前看起來最好」的那台，<strong>有 87% 的 run 最後卡在比較差的 機器上</strong>。而「探索強度加倍」這件事，在 200 拉時<strong>完全不用錢</strong>，在 12,000 拉時卻要付最好做法 的 1.41 倍——同一個設定、兩種結論，所以<strong>你沒辦法用一次短的試跑把這個參數調出來</strong>。</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2072%20-%20multi-armed%20bandits/imgs/day72_overview.png">
+<h2>一個小到有「正確答案」的問題</h2>
+<p>十隻手臂、Bernoulli 中獎，寫死一次，而且永遠不給 agent 看：</p>
+<pre><code>ARMS = np.array([0.50, 0.45, 0.42, 0.40, 0.38,
+                 0.35, 0.32, 0.30, 0.25, 0.20])</code></pre>
+<p>因為這份程式知道這些數字，每一次拉霸的代價就是精確的。選第二台要賠 0.05 的期望獎勵，選最後 一台要賠 0.30。整段加起來就是 <strong>regret</strong>：最好的那台在同樣次數下會付多少，減掉這個策略實際 拿到多少。</p>
+<p>regret 是讓這一天成立的那個指標。平均獎勵在這裡沒用——每個策略最後 500 拉的平均都落在 0.36 到 0.49 之間，看起來差不多；而 regret 把同一批策略拉開了七倍。</p>
+<p>下面每個數字都用 numpy 同時跑 800 次，所以是 800 條獨立 run 的平均，不是某一條走運的軌跡。</p>
+<h2>貪婪：前幾拉就決定了整段 run</h2>
+<p>貪婪永遠挑估計值最高的那台。所有估計值從 0 開始，所以<strong>第一台中獎的機器</strong>立刻變成「最好 的」，而貪婪再也不會看別處：</p>
+<pre><code>elif policy in (&#x27;greedy&#x27;, &#x27;optimistic&#x27;):
+    a = _argmax(Q, rng)
+...
+rows = np.arange(runs)
+p_win = mu[rows, a]
+r = (rng.random(runs) &lt; p_win).astype(float)
+
+N[rows, a] += 1
+step = alpha if alpha is not None else 1.0 / N[rows, a]
+Q[rows, a] += step * (r - Q[rows, a])</code></pre>
+<ul><li>最後「被拉最多次的那台不是最好的」的 run：<strong>86.6%</strong></li><li>最後 200 拉落在最好那台的比例：13.4%</li><li>3,000 次的 regret：370</li></ul>
+<p>對貪婪來說第一列真的就是卡住：被拉最多次的那台，在<strong>每一條 run 裡</strong>都是「第一台中過獎的機 器」。（對會繼續探索的策略，同一欄的意思弱很多，那時候要看 regret 那一欄。）</p>
+<p>程式沒有壞。每一條 run 做的都正是被交代的事，<strong>沒被交代的是「去確認一下」</strong>。</p>
+<h2>最便宜的修法，以及它帶來的旋鈕</h2>
+<p>epsilon-greedy 用 eps 的機率亂挑一台。就一行：</p>
+<pre><code>a = _argmax(Q, rng)
+explore = rng.random(runs) &lt; eps
+a = np.where(explore, rng.integers(0, k, size=runs), a)</code></pre>
+<pre><code>eps     regret @200   regret @3,000   regret @12,000
+0.00           24.2           362.7           1450.5
+0.02           22.0           161.1            399.7
+0.05           19.8           122.4            282.9
+0.10           18.2           119.4            306.5
+0.20           18.0           134.0            417.9
+0.50           21.9           241.4            888.8</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2072%20-%20multi-armed%20bandits/imgs/day72_2.png">
+<p>兩端都爛，但理由不同：eps=0 就是上一節的貪婪，eps=0.5 等於一半的拉霸永遠在亂試。最便宜的那 一格確實會移動——0.20、0.10、0.05——但光看 argmin 沒什麼意義，因為這條曲線中間很平，哪一格贏 會隨 seed 跳。穩的讀法是<strong>固定一對設定</strong>：</p>
+<ul><li>eps = 0.20 在 200 拉是最好的 <strong>1.00 倍</strong>，在 12,000 拉是 <strong>1.41 倍</strong></li><li>eps = 0.05 在 200 拉是最好的 <strong>1.10 倍</strong>，在 12,000 拉是 <strong>1.00 倍</strong></li></ul>
+<p><strong>它們互換了。</strong> 探索強度加倍在 run 短的時候不用錢，在 run 長的時候要多付一半——因為到那時 候，還在亂試能輸掉的東西多很多。</p>
+<p>同一張表的另一種讀法更有用。把兩個極端拿掉，看「選錯到底差多少」：200 次時最好跟最差的合理 eps 只差 1.24 倍，3,000 次是 1.34 倍，12,000 次是 1.41 倍。<strong>短的試跑調不出這個參數</strong>：前期 每個設定看起來都一樣，等到差別看得出來，你已經付過錢了。</p>
+<p>這就是今天第一個真正的教訓：探索率不是問題的性質，是<strong>問題加上你要待多久</strong>。</p>
+<h2>樂觀：刻意去探索，而不是隨機去探索</h2>
+<p>把每個估計值的起點設得比任何一台真正付得出來的都高，貪婪就會自己去探索：每試一台都會失望， 於是它換下一台沒試過的。整個過程沒有任何隨機，而落在最好那台的比例是 61%，貪婪只有 13%。</p>
+<p>陷阱在步長。用 1/n 的平均時，第一次拉就把樂觀整個蓋掉了——Bernoulli 的結果不是 0 就是 1，估計 值直接跳過去——然後整件事退化回貪婪：<strong>regret 192 而不是 163</strong>（同樣 800 條 run、同一個 seed）。 樂觀需要一個<strong>忘得慢</strong>的步長。</p>
+<p>（另外，這裡其實完全沒有探索規則——沒有 epsilon、沒有抽樣。程式裡只有平手時隨機打破，那決定 的是「手臂被燒掉的順序」，不是會不會被燒掉。）</p>
+<p>UCB1 做的是同一件事，但不靠初始值的小花招：</p>
+<pre><code>bonus = np.where(N &gt; 0,
+                 c * np.sqrt(np.log(t + 1) / np.maximum(N, 1)),
+                 np.inf)
+a = _argmax(Q + bonus, rng)</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2072%20-%20multi-armed%20bandits/imgs/day72_0.png">
+<p>那個 bonus 就是信賴區間的寬度，所以拉得少的機器即使估計值普通也還是會被試到。看它在第 120 拉做了什麼：最好的機器已經被拉 30 次、最差的只有 4 次，但<strong>十個上界彼此只差 0.061</strong>——這是 400 條 run 的平均。單一條 run 裡它們會散得多一些（平均 0.148），因為一條 run 的估計值本來就 很吵；「把上界拉平」是這個規則在期望上做的事，不是每一條 run 的保證。但不管哪一種，UCB 挑的 都不是估計值最高的，是<strong>還有可能最高的</strong>，而且 bonus 會隨著 n 變大自己縮。</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2072%20-%20multi-armed%20bandits/imgs/day72_3.png">
+<p>但 UCB 自己也有旋鈕，而這是課本會跳過的部分：這裡 c=0.3 的 regret 是 67，而獎勵落在 [0, 1] 時標準的常數 c = sqrt(2) = 1.41 是 254，<strong>貴了 3.8 倍</strong>。理論挑的是「最壞的問題上也安全」的常 數，而這個問題不是最壞的問題。旋鈕沒有消失，只是藏得比較好。</p>
+<h2>Thompson sampling：對抽樣下注，不是對平均值下注</h2>
+<p>每台機器維護一個 Beta 後驗——就是贏幾次輸幾次——每一步各抽一個樣本，挑最大的那個：</p>
+<pre><code>wins = np.ones((runs, k))               # Thompson: Beta(1, 1) prior
+losses = np.ones((runs, k))
+...
+a = _argmax(rng.beta(wins, losses), rng)
+...
+wins[rows, a] += r
+losses[rows, a] += 1 - r</code></pre>
+<p>拉過兩次的機器後驗又寬又平，抽出來常常很高；拉過 200 次的那台抽出來幾乎就是它的平均值。探索 在這裡不是另外加的規則，是從「還不確定」裡長出來的，而唯一的參數是先驗。它最後「被拉最多次的不是最好那台」的比例是 <strong>5.1%</strong>，貪婪是 86.6%。</p>
+<h2>表格，以及長期而言唯一重要的那一欄</h2>
+<pre><code>策略                          regret   最佳臂比例   卡住   growth
+random                         429.0        0.098  0.879     2.00
+greedy                         370.3        0.134  0.866     2.00
+optimistic q0=1.0 a=0.05       162.6        0.613  0.194     1.48
+eps-greedy eps=0.10            119.7        0.702  0.292     1.59
+eps-decay eps=1.00             121.9        0.584  0.453     1.66
+ucb c=0.3                       61.7        0.875  0.146     1.30
+thompson                       105.2        0.860  0.051     1.32</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2072%20-%20multi-armed%20bandits/imgs/day72_1.png">
+<p><code>growth</code> 是第 3,000 拉的 regret 除以第 1,500 拉的。一個每拉都付一樣價錢的策略，run 長度翻倍 regret 就翻倍：random 的 2.00 是算術不是發現（它本來就每拉都付平均 gap），而 greedy 也落在 2.00，<strong>那個才是量出來的</strong>——那就是「卡住」長的樣子。UCB 跟 Thompson 是 1.30 跟 1.32，因為 <strong>一旦確定了就不再付錢</strong>，這就是 sub-linear regret 在圖上（而不是在定理裡）長什麼樣。</p>
+<p>這也表示排名取決於你什麼時候看。在第 1,000 拉，eps-greedy 其實比 Thompson 便宜（58 對 64）， Thompson 大約要到<strong>第 1,950 拉</strong>才永久追過去（換個 seed 會前後移幾百拉），之後差距才愈拉愈 開。如果比較在一千拉就停了，結論會是反的。</p>
+<h2>你 sampler 裡的溫度就是同一個旋鈕</h2>
+<p>softmax 動作選擇以正比於 <code>exp(Q_i / tau)</code> 的機率挑第 i 台：</p>
+<pre><code>temperature   regret   最佳臂比例
+       0.02    359.5        0.128
+       0.05    196.8        0.360
+       0.10    229.1        0.312
+       0.30    355.8        0.155
+       1.00    406.5        0.116</code></pre>
+<p>這就是 Day 59 的取樣溫度，只是套在手臂上而不是 token 上。低溫等於貪婪會卡住，高溫等於均勻永 遠不收斂，而這裡最好的 197 還輸給普通的 epsilon-greedy。理由正是重點：<strong>tau 是拿來跟「值之間 的差距」比的</strong>，而這裡的差距大約 0.05，所以比它大很多的就是雜訊，比它小的就是貪婪。</p>
+<p>只要你在一個「samples 會被拿去訓練」而不是只給人看的模型上設溫度，那個數字做的就是這裡 epsilon 的工作。它是探索率，不是風格設定。</p>
+<h2>當機器會在你玩的時候改變</h2>
+<pre><code>step = alpha if alpha is not None else 1.0 / N[rows, a]
+Q[rows, a] += step * (r - Q[rows, a])
+
+if drift:                            # the world moves under the agent
+    mu += rng.normal(0.0, drift, size=(runs, k))
+    np.clip(mu, 0.02, 0.98, out=mu)</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2072%20-%20multi-armed%20bandits/imgs/day72_4.png">
+<p>1/n 的平均把第一拉跟第一萬拉等重看待，這在「什麼都不動」時剛好是對的，在「有東西會動」時剛 好是錯的。固定步長維護的是一個移動平均：<strong>它是故意忘記的</strong>。</p>
+<p>世界不動時，sample average 有 68.7% 的拉霸落在最好那台，固定步長只有 41.7%。會漂移時就反過 來：49.4% 對 58.4%。沒有哪個估計器比較正確——它們編碼的是「世界會不會動」這個信念，而那是建 模決定，不是細節。（要讀「最佳臂比例」那一欄而不是獎勵欄：漂移時手臂會亂走，兩個世界能拿到 的獎勵本來就不是同一個數字。）</p>
+<h2>四個不會報錯的壞法</h2>
+<p><strong>用一個你不會真的跑的 horizon 去調探索率。</strong> 200 拉的最佳 eps 不是 12,000 拉的最佳 eps，而且 沒有任何東西會警告你。</p>
+<p><strong>用平均獎勵評斷策略。</strong> 這裡七個策略最後 500 拉的平均都在 0.36 到 0.49 之間；regret 把它們 拉開七倍。</p>
+<p><strong>只比一次 run。</strong> 貪婪有 13% 的 run 最後停在最好那台——它早期走運，根本不需要探索。單一個 seed 可以得出任何結論；這裡每個數字都是 800 條 run 的平均。</p>
+<p><strong>假設世界不會動。</strong> 世界不動時贏的估計器，在世界會動時就是輸的那個，而症狀是一條緩慢下滑的 曲線，看起來很像某個超參數沒調好。</p>
+<h2>真實世界裡長什麼樣</h2>
+<p>固定比例的 A/B test 就是表格裡的 <code>random</code> 那一列：它會一直把一半流量送給輸的那個版本，直到測 試結束為止。bandit 式的配置則是隨著證據進來就把流量搬走——同一個 regret 論證，只是後面接著 錢。Thompson sampling 之所以是線上推薦系統的預設，正是因為它沒有旋鈕可以調錯：後驗把 epsilon 需要的調校自己做掉了。</p>
+<p>successive halving 與 Hyperband 是「對超參數組態」的 bandit，一次拉霸就是訓練幾個 epoch，而手 臂就是你還沒砍掉的那些 run。</p>
+<p>而 UCB 就是 PUCT 裡的那個 U，也就是 AlphaZero 決定「下一步要看哪一手」的方式：同一個 bonus， 套在一個節點的子節點上，再由 policy network 提供先驗。</p>
+<p>整天濃縮成一句：<strong>「去確認」是有價錢的，而該花多少，取決於你打算待多久。</strong></p>
+<p>明天狀態會回來：Markov decision process，你做的事會改變你接下來面對的東西，而 value iteration 開始把表格一格一格填起來。</p>
+<p>可以直接跑的模組、notebook，以及一頁把上面全部動起來的互動頁面都在 repo 裡： <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2072%20-%20multi-armed%20bandits">day 72 on GitHub</a></p>
+</body>
+</html>
