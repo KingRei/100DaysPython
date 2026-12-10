@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DQN: the five repairs that keep Q-learning alive inside a neural network</title>
+<style>
+body   { max-width: 46rem; margin: 3rem auto; padding: 0 1.5rem;
+         font-family: Georgia, 'Times New Roman', serif; font-size: 20px;
+         line-height: 1.7; color: #191919; background: #fff; }
+h1     { font-size: 2.1em; line-height: 1.2; margin: 0 0 .6em; }
+h2     { font-size: 1.5em; line-height: 1.3; margin: 1.8em 0 .4em; }
+h3     { font-size: 1.2em; margin: 1.5em 0 .3em; }
+p      { margin: 0 0 1.2em; }
+a      { color: #191919; }
+img    { max-width: 100%; display: block; margin: 1.6em auto; }
+pre    { background: #f2f2f2; border-radius: 4px; padding: 1em 1.2em;
+         overflow-x: auto; font-size: 15px; line-height: 1.5;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; }
+code   { background: #f2f2f2; padding: .1em .35em; border-radius: 3px;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; font-size: .85em; }
+pre code { background: none; padding: 0; font-size: inherit; }
+blockquote { border-left: 3px solid #191919; margin: 0 0 1.2em; padding-left: 1.2em;
+             font-style: italic; }
+hr     { border: none; border-top: 1px solid #ddd; margin: 2.5em 0; }
+li     { margin: .3em 0; }
+</style>
+</head>
+<body>
+<h1>DQN: the five repairs that keep Q-learning alive inside a neural network</h1>
+<p>Code: <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2076%20-%20dqn%20family">day 76 on GitHub</a></p>
+<p><em>100 Days of Python - day 76</em></p>
+<p>Here is a thing that happens to anybody who has ever kept notes on a spreadsheet and then tried to replace it with a rule of thumb. The spreadsheet has one cell per case, so updating one case cannot possibly corrupt another; the rule of thumb has a handful of knobs, so every correction you make to it quietly changes its answer for cases you were not thinking about. That is the trade you are making, and it is worth something - the rule of thumb can answer a question you have never seen before. It also means you can no longer fix one thing at a time.</p>
+<p>Day 75 kept one number per (state, action). Today that table becomes a function, and the same trade shows up with teeth.</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2076%20-%20dqn%20family/imgs/day76_overview.png">
+<h2>Where this sits in reinforcement learning</h2>
+<p>Day 73 solved an MDP with the rules in hand. Day 74 estimated a fixed policy from episodes. Day 75 learned a policy from episodes, with a table. Today is the same update as Day 75 -</p>
+<pre><code>loss = ( r + gamma * max_b Q_target(s&#x27;, b) - Q(s, a) )^2</code></pre>
+<ul><li>fitted by gradient descent instead of written into a cell. That one change is what lets reinforcement learning leave toy worlds, and it is also what breaks three things at once.</li></ul>
+<p>Sutton calls the combination the <strong>deadly triad</strong>: a bootstrapped target (the label you are fitting is built from your own current estimate), function approximation (parameters are shared, so one update moves states it was never about), and off-policy data (the transitions were not collected by the policy being priced). The first three pieces of DQN aim one at each leg - a replay buffer for the data, a target network for the bootstrap, double Q for the max over a shared function. The last two, dueling heads and prioritised replay, are not triad repairs at all; they fix identifiability and sample efficiency. The point of this article is to measure each one rather than cite the papers.</p>
+<p>The world stays small on purpose: Day 75&#x27;s cliff, 48 squares, where <code>Q*</code> is still computable by value iteration. Every number below is scored against that exact answer, and unless a table says otherwise it comes from 8,000 environment steps and 8 seeds, with a 16-input / 32-hidden / 4-output tanh network trained by Adam at <code>lr = 0.01</code>, batches of 32, a replay capacity of 2,000, the target network copied every 200 updates, <code>gamma = 1</code>, and <code>eps</code> annealed from 0.5 down to 0.05 over the first half of training.</p>
+<h2>The swap, counted</h2>
+<pre><code>def features(s):
+    &quot;&quot;&quot;What the network sees: which row and which column, as two one-hots.&quot;&quot;&quot;
+    r, c = divmod(s, COLS)
+    x = np.zeros(ROWS + COLS)
+    x[r] = 1.0
+    x[ROWS + c] = 1.0
+    return x</code></pre>
+<pre><code>states  actions  table entries  network inputs  network parameters  ratio
+------  -------  -------------  --------------  ------------------  -----
+48      4        192            16              676                 3.52</code></pre>
+<p>The network is <strong>not smaller</strong> - it has 3.52x the numbers the table has. What it buys is that it reads a description of the square (&quot;row 2, column 7&quot;) instead of an index, so anything it learns about one square leaks into the squares that share a row or a column. That leak is the only reason to do this, and every failure below is the same property seen from a different angle.</p>
+<h2>The deadly triad, on seven states</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2076%20-%20dqn%20family/imgs/day76_0.png">
+<p>Baird&#x27;s counterexample is the smallest thing that shows the problem. Seven states, eight weights, a linear value function, and <strong>every reward is zero</strong> - so <code>V = 0</code> everywhere is the exact answer and any growth at all is divergence.</p>
+<pre><code>td = 0.0 + gamma * (X[s2] @ w) - (X[s] @ w)
+w = w + alpha * rho * td * X[s]        # rho = pi/b, the off-policy ratio</code></pre>
+<pre><code>sampling                                  largest weight after 2,000 updates  V of the first three states
+----------------------------------------  ----------------------------------  ---------------------------
+off-policy (behaviour ≠ policy)           2,823.9                             5026.1, 4728.6, 4980.7
+on-policy (the states the policy visits)  8.46                                0.01, 0.01, 0.01</code></pre>
+<p>The weights roughly double every few hundred updates: 19.6 → 35.0 → 74.5 → 159.0 → ... → 2,823.9. Nothing is miscoded. Feed the <em>same code</em> data that the policy being evaluated actually collected and the largest weight stops growing instead - 9.77 at 200 updates, 8.46 at 2,000, still inching down - with the first five states sitting at 0.01. The only difference is who collected the data.</p>
+<h2>Why a replay buffer: one episode is a walk, not a sample</h2>
+<pre><code>buf.add(s, a, r, s2, done)
+...
+idx, w, (bs, ba, br, bs2, bdone) = buf.sample(batch)</code></pre>
+<p>Gradient descent assumes the batch is a sample of the thing being fitted. What the agent produces is a walk - here a uniformly random one, all four moves equally likely, so that the only thing being measured is the ordering and not some exploration schedule:</p>
+<pre><code>                                     consecutive  sampled from the buffer
+-----------------------------------  -----------  -----------------------
+distinct squares in a batch of 32    9.1          12.6
+neighbouring pairs inside the batch  96.7%        31.6%</code></pre>
+<p>Both numbers in the second row are the same adjacency test - is this pair of transitions at most one square apart - applied once to a window of 32 consecutive steps and once to 32 drawn at random. Over the whole 2,000-step walk that figure is 96.6%, the same fact once more rather than a second one. A batch of 32 consecutive steps is a tour of one corner: 9.1 distinct squares out of the 37 the walk is allowed to stand on (ten of the 48 are cliff, one is the goal).</p>
+<p>Notice what the right-hand column is <em>not</em> claiming. A random walk from the start corner spends most of its time in the same few squares, and the buffer inherits that; 12.6 is simply what 32 independent draws from the same lopsided distribution look like. The buffer does not spread the data over the world or make it better. It removes the <strong>order</strong>, so that consecutive gradient steps stop pulling on the same corner of the grid.</p>
+<h2>The ablation: what each repair is actually worth</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2076%20-%20dqn%20family/imgs/day76_1.png">
+<p>Eight thousand environment steps, eight seeds, scored against the exact <code>Q*</code>:</p>
+<pre><code>setup                                   median rms  mean rms  sem    runs that ended above 50  runs that walk to the goal
+--------------------------------------  ----------  --------  -----  ------------------------  --------------------------
+plain Q-learning, no replay, no target  221.81      202.73    56.76  6 of 8                    2 of 8
++ replay buffer                         18.21       28.98     11.60  2 of 8                    2 of 8
++ target network                        5.10        6.72      2.13   0 of 8                    2 of 8
++ double Q                              2.67        6.07      2.85   0 of 8                    2 of 8
++ prioritised replay                    3.96        3.80      0.81   0 of 8                    5 of 8
++ dueling heads                         7.19        6.98      1.74   0 of 8                    2 of 8</code></pre>
+<p>The outcome here is heavy-tailed: a run either learns something or it diverges, and nothing much lands in between. That makes the mean mostly a report on how many runs blew up, so the individual runs are worth seeing - here are the four rows the argument below rests on:</p>
+<pre><code>setup                                   per-seed rms
+--------------------------------------  -----------------------------------------------------------
+plain Q-learning, no replay, no target  50.26, 328.71, 22.95, 32.90, 339.64, 376.75, 114.91, 355.71
++ replay buffer                         1.27, 76.66, 0.98, 0.95, 42.53, 1.34, 73.04, 35.08
++ target network                        5.26, 5.03, 12.45, 4.87, 1.37, 5.18, 0.81, 18.82
++ double Q                              1.85, 3.08, 0.60, 1.82, 2.25, 25.07, 6.04, 7.82</code></pre>
+<p><strong>Read the blow-up column first.</strong> Six runs in eight end above 50 with neither repair, two with a replay buffer alone, and none at all once the target network stops the label from moving. That is what those two pieces buy: they remove a failure mode, not a few points of error. Keep track of which comparison belongs to which repair, though - the target network&#x27;s own contribution is two blow-ups down to none. The six belongs to both repairs together.</p>
+<p>The medians do keep falling - 222, 18.2, 5.1, 2.7 - but only the first of those steps is bigger than the noise: 204 against a standard error of 57, or 3.6x. From the replay buffer onwards each step is about one standard error, so the right claim is about the staircase and not about any one stair.</p>
+<p>The last two rows are aimed at symptoms that a 48-square world with sixteen features barely has - with one exception I have to say out loud, because it is in the table: prioritised replay is the only row where <strong>more runs walk to the goal</strong>, 5 of 8 against 2 of 8 everywhere else. At eight seeds that is roughly p = 0.3 on a two-sided exact test, so it is suggestive and nothing more. A table of means without the spread beside it would invite a conclusion none of these runs support - and so would a table I quietly cropped.</p>
+<h2>The max, again</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2076%20-%20dqn%20family/imgs/day76_2.png">
+<p>Day 75 measured maximisation bias with a table and ten noisy actions. Here the noise is the approximation itself: one update lifts squares it was never about, and <code>max</code> takes whichever action happened to be lifted.</p>
+<pre><code>steps      DQN   double DQN
+ 1000    16.44         8.25
+ 2000    19.43         5.03
+ 3000    18.82         1.68
+ 4000    15.84        -1.25
+ 5000    12.62        -2.13
+ 6000     9.57        -1.92
+ 7000     6.53        -2.06
+ 8000     3.89        -2.31</code></pre>
+<pre><code>pick = net.q(x2).argmax(axis=1)              # the online network picks
+boot = q_next[np.arange(len(pick)), pick]    # the target network scores</code></pre>
+<p>Splitting those two jobs is the whole of Double DQN. It halves the early overestimation - 16.4 down to 8.3 - and then takes about three thousand steps to come down the rest of the way, while plain DQN is still at 18.8 at that point, several thousand steps into believing its own best mistake. Note the double column goes slightly <em>negative</em> afterwards: splitting the choice from the score does not guarantee an unbiased estimate, it only removes the systematic push upwards.</p>
+<h2>Dueling: two heads that are only defined together</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2076%20-%20dqn%20family/imgs/day76_3.png">
+<pre><code>v = h @ self.p[&#x27;Wv&#x27;] + self.p[&#x27;bv&#x27;]          # one number for the state
+adv = h @ self.p[&#x27;Wa&#x27;] + self.p[&#x27;ba&#x27;]        # one per action
+centred = adv - adv.mean(axis=1, keepdims=True) if self.mean_subtract \
+    else adv
+return v + centred, (x, h, adv)</code></pre>
+<p>That <code>if self.mean_subtract</code> is the switch the table below is an A/B of.</p>
+<p><code>Q = V + A</code> has one spare degree of freedom per state: add 5 to <code>V</code>, subtract 5 from every advantage, and <code>Q</code> does not move. Subtracting the mean pins it.</p>
+<p>Four seeds each:</p>
+<pre><code>mean-subtracted  median rms  sem   mean (V head − meana Q)  spread over seeds
+---------------  ----------  ----  -----------------------  -----------------
+yes              6.40        3.52  0.000                    0.000
+no               3.24        0.62  6.611                    4.349</code></pre>
+<p>That <code>0.000</code> is arithmetic, not learning: with the mean subtracted, <code>V = mean_a Q</code> is forced by the formula. The measured part is the column beside it - without the subtraction the two heads split the value however the gradients leave them, and that split lands anywhere in a 4.3-wide range across seeds. Nothing warns you. It matters the moment somebody reads the V head as &quot;how good is this state&quot;.</p>
+<p>The two accuracy columns do not separate at four seeds and are not the point here; if anything the unpinned version scored a little better, which is exactly why identifiability has to be argued from the formula rather than from a leaderboard.</p>
+<h2>Prioritised replay, and the segment tree</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2076%20-%20dqn%20family/imgs/day76_4.png">
+<p>Sampling by TD error changes the distribution the loss was defined over, so the importance-sampling weight puts it back:</p>
+<pre><code>w = (1.0 / (self.n * np.maximum(p, 1e-12))) ** self.beta
+w = w / w.max()</code></pre>
+<p>Four seeds each, with <code>beta</code> annealed from 0.4 to 1 over training:</p>
+<pre><code>sampling                        median rms  mean rms  sem
+------------------------------  ----------  --------  ----
+uniform replay                  1.84        1.84      0.51
+prioritised + IS weights        3.96        3.17      0.83
+prioritised, weights forgotten  3.87        4.25      1.03</code></pre>
+<p>On this task prioritising does not pay. Uniform replay is the best of the three rows on either statistic, and on the means the gap to the row that forgets the weights is 2.41 against a pooled standard error of 1.15, or 2.1x - small, but pointing the wrong way for prioritisation, and the eight-seed ablation above agrees.</p>
+<p>What this table cannot do is defend dropping the correction. That is about <strong>which function is being minimised</strong>, and a single score on a 48-square world cannot see it.</p>
+<p>The segment tree is Day 29&#x27;s, and it is here for a reason worth measuring:</p>
+<pre><code>buffer size  tree depth  µs per batch of 32, tree  µs per batch, re-adding every priority
+-----------  ----------  ------------------------  --------------------------------------
+1,000        10          293                       16
+10,000       14          402                       58
+50,000       16          464                       224
+100,000      17          992                       674
+500,000      19          684                       2,861</code></pre>
+<p>Read the shape of this table, not the cells. Both columns do the same two jobs - write the 32 new priorities back, then draw the next 32 - and the tree column is roughly flat in <code>n</code> (that is the logarithm) while the scan column grows with it, and in this run they cross somewhere between a hundred thousand and half a million transitions. <code>O(log n)</code> against <code>O(n)</code> is real, and so is the constant: the tree walk is a Python loop over levels while the naive version is a single C-level <code>cumsum</code>, which is why the toy sizes go the other way. These are wall-clock numbers from one run on a shared machine and they move by tens of percent between runs, so no individual cell here is a number to quote - and the crossing point moves with them. Real buffers hold a million transitions; a toy one does not.</p>
+<h2>The loss is not the policy</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2076%20-%20dqn%20family/imgs/day76_5.png">
+<p>These are the same eight runs as the <code>+ double Q</code> row of the ablation, seed by seed:</p>
+<pre><code>seed  rms vs Q*  greedy actions that match  greedy walk        steps
+   0       1.85                        81%  reached the goal      13
+   1       3.08                        54%  never finished       200
+   2       0.60                        70%  reached the goal      13
+   3       1.82                        70%  never finished       200
+   4       2.25                        43%  never finished       200
+   5      25.07                        16%  never finished       200
+   6       6.04                        84%  never finished       200
+   7       7.82                        32%  never finished       200</code></pre>
+<p>Seed 2 gets only <strong>70%</strong> of the squares&#x27; best actions right and still walks the optimal 13-step route, because that route only ever visits a dozen squares. Seed 6 agrees with <code>Q*</code> on more squares than any other run here, 84%, and never finishes at all - the squares it has wrong happen to be on the way. And the ordering by error does not help either: seed 4, at 2.25, is stuck, while seed 2 at 0.60 and seed 0 at 1.85 are not. The policy is an argmax of the values, which is a step function: a loss curve cannot tell you which of these you have.</p>
+<h2>Four ways this goes wrong quietly</h2>
+<p><strong>Reading the loss as the thing you care about.</strong> Six of the eight runs above never reach the goal, and the error column does not rank them in that order.</p>
+<p><strong>Letting the target move while you fit it.</strong> The ablation&#x27;s second and third rows, which differ by nothing else: two runs in eight still end above an rms of 50 with a replay buffer alone, and none do once the target network is added.</p>
+<p><strong>Trusting a max over a function that shares parameters.</strong> The overestimation is not noise in the data; it is the approximation leaking between actions.</p>
+<p><strong>Prioritising without re-weighting.</strong> The sampling still works and the objective is quietly a different one - which is exactly the sort of bug that a score cannot show you.</p>
+<h2>Where this lives outside a toy</h2>
+<p>Everything on this page is the shape of a real DQN: a replay buffer, a target network copied every few hundred updates, two heads, a sum tree, and a loss that is one line of Day 75. What a real one adds is scale - frames instead of a 16-number description, a million transitions in the buffer, and a convolutional trunk - and the repairs matter more there, not less, because the leak between states is the whole reason the network can handle a world it has never enumerated.</p>
+<p>Credit where it belongs: experience replay is Lin (1992), used at scale by Mnih et al. (2013); the target network arrives with Mnih et al. (2015); double Q-learning is van Hasselt (2010), which is the version Day 75 used on a table, and van Hasselt, Guez and Silver (2016) is that estimator put inside DQN; dueling heads are Wang et al. (2016); prioritised replay is Schaul et al. (2016); and the seven-state counterexample is Baird (1995).</p>
+<p>The runnable module, the notebook, and an interactive page that animates all of this are in the repo: <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2076%20-%20dqn%20family">day 76 on GitHub</a></p>
+</body>
+</html>

@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Q-learning and SARSA: learning to act when the data comes from your own mistakes</title>
+<style>
+body   { max-width: 46rem; margin: 3rem auto; padding: 0 1.5rem;
+         font-family: Georgia, 'Times New Roman', serif; font-size: 20px;
+         line-height: 1.7; color: #191919; background: #fff; }
+h1     { font-size: 2.1em; line-height: 1.2; margin: 0 0 .6em; }
+h2     { font-size: 1.5em; line-height: 1.3; margin: 1.8em 0 .4em; }
+h3     { font-size: 1.2em; margin: 1.5em 0 .3em; }
+p      { margin: 0 0 1.2em; }
+a      { color: #191919; }
+img    { max-width: 100%; display: block; margin: 1.6em auto; }
+pre    { background: #f2f2f2; border-radius: 4px; padding: 1em 1.2em;
+         overflow-x: auto; font-size: 15px; line-height: 1.5;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; }
+code   { background: #f2f2f2; padding: .1em .35em; border-radius: 3px;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; font-size: .85em; }
+pre code { background: none; padding: 0; font-size: inherit; }
+blockquote { border-left: 3px solid #191919; margin: 0 0 1.2em; padding-left: 1.2em;
+             font-style: italic; }
+hr     { border: none; border-top: 1px solid #ddd; margin: 2.5em 0; }
+li     { margin: .3em 0; }
+</style>
+</head>
+<body>
+<h1>Q-learning and SARSA: learning to act when the data comes from your own mistakes</h1>
+<p>Code: <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2075%20-%20q-learning%20and%20sarsa">day 75 on GitHub</a></p>
+<p><em>100 Days of Python - day 75</em></p>
+<p>Think about how you learned to drive a route with a tricky junction. There are two things you could be judging. One is &quot;how good is this route, assuming I drive it properly&quot; - the plan you would recommend to someone else. The other is &quot;how good is this route for me, right now, including the two times a month I misjudge that junction&quot;. Those are different numbers, and if the junction has a kerb on one side they can recommend different routes.</p>
+<p>That is the whole difference between the two algorithms in this article, and it is one line of code. Both are learning to act rather than just to score - the policy is now the thing being learned, which means the data is collected by the answer you are still looking for.</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2075%20-%20q-learning%20and%20sarsa/imgs/day75_overview.png">
+<h2>Where this sits in reinforcement learning</h2>
+<p>Day 73 solved for the best policy with the rules in hand. Day 74 estimated what a <em>fixed</em> policy was worth from episodes alone. Today is <strong>control</strong>: estimate and improve at the same time, from experience, with no model. That is the first algorithm in this series that actually learns to do something.</p>
+<p><strong>What changes from Day 74.</strong> The table is <code>Q(s, a)</code> rather than <code>V(s)</code>. Without a model you cannot ask &quot;which action leads to the best next state&quot;, because that needs the transition probabilities; so each action keeps its own number and acting is an argmax over a row.</p>
+<p><strong>What is new and awkward.</strong> The data distribution depends on the policy, which depends on the table, which is being updated from the data. There is no clean separation between &quot;evaluate&quot; and &quot;improve&quot; any more - they are interleaved, which is why it is called <em>generalised policy iteration</em>.</p>
+<p><strong>Where it shows up later.</strong> Q-learning with a neural network in place of the table is DQN; the <code>max</code> that causes the bias in the second half of this article is what Double DQN splits apart; SARSA and expected SARSA are the on-policy side that policy-gradient methods belong to.</p>
+<p><strong>What is still missing.</strong> None of these three updates says how to explore. <code>eps</code>-greedy is a placeholder, and Day 72&#x27;s bandit algorithms are the alternatives.</p>
+<h2>Three updates, one line apart</h2>
+<pre><code>if rule == &#x27;sarsa&#x27;:
+    return r + gamma * q[s2, a2]            # the action actually taken
+if rule == &#x27;q&#x27;:
+    return r + gamma * q[s2].max()          # the best action available
+if rule == &#x27;expected&#x27;:
+    return r + gamma * (policy_probs(q, s2, eps, n_actions) @ q[s2])</code></pre>
+<p><code>a2</code> is the action the agent is really about to take, exploration and all, so SARSA learns the value of the policy it is following - <strong>on-policy</strong>. <code>max</code> is the best action available whether or not it gets taken, so Q-learning learns the value of the greedy policy while behaving some other way - <strong>off-policy</strong>.</p>
+<h2>The cliff</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2075%20-%20q-learning%20and%20sarsa/imgs/day75_0.png">
+<p>A 4x12 grid. Start bottom-left, goal bottom-right, and the ten squares between them are a cliff: stepping in costs -100 and puts you back at the start. Every other step costs -1, so the shortest route runs along the cliff edge.</p>
+<p>Same world, same experience, same <code>eps = 0.1</code> - and two different routes. Q-learning hugs the edge; SARSA walks a row higher.</p>
+<pre><code>rule             online return while learning   greedy runs that reach   steps when they do
+sarsa                                  -25.95                 22 of 30                 17.0
+q                                      -49.27                 30 of 30                 13.0
+expected                               -20.90                 30 of 30                 15.0</code></pre>
+<p>The last column only averages the runs whose greedy policy actually reaches the goal - a run that never finishes has no number to average, so it is recorded in the middle column instead, and the fourth section of this article is about those eight runs.</p>
+<p>Read the first two columns together, because they answer different questions.</p>
+<p><strong>While it is learning</strong>, the agent is <code>eps</code>-greedy, so one step in ten is random. Next to the cliff a random step costs 100, and SARSA has that priced in: it collects -25.95 per episode against Q-learning&#x27;s -49.27.</p>
+<p><strong>Once learning stops</strong> and the exploration is switched off, only the table matters, and then Q-learning&#x27;s is better: the 13-step optimal path against SARSA&#x27;s 17.</p>
+<p>Neither is wrong. SARSA is not being timid for its own sake - while <code>eps</code> is on, the edge really is more expensive, and SARSA is the one answering the question &quot;what is this route worth to me, as I actually drive it&quot;.</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2075%20-%20q-learning%20and%20sarsa/imgs/day75_1.png">
+<h2>Expected SARSA, and what <code>eps</code> is doing</h2>
+<p>Expected SARSA replaces the sampled next action with the average over the policy:</p>
+<pre><code>p = np.full(n_actions, eps / n_actions)
+best = np.flatnonzero(row == row.max())
+p[best] += (1.0 - eps) / len(best)</code></pre>
+<p>That removes one source of noise, and on this task it is the best of the three while learning (-20.90) while still producing a 15-step route. It also makes an identity visible: with <code>eps = 0</code> the average under the policy <em>is</em> the max, so expected SARSA becomes Q-learning - not approximately, but the same arithmetic. The module measures it rather than asserting it: over five seeds of 400 episodes the largest difference between the two tables is <strong>0.0</strong>, and at <code>eps = 0.1</code> the same comparison is 61.07. (Strictly it is the same arithmetic up to the order of a floating-point sum, so what the module asserts is a 1e-12 bound.)</p>
+<p>Turning <code>eps</code> down shows what off-policy buys:</p>
+<pre><code>eps    sarsa online   sarsa greedy reaches   steps    q online   q greedy   steps
+0.50         -159.2                   1/12    17.0      -672.2      12/12    13.0
+0.20          -39.6                  10/12    17.0       -97.1      12/12    13.0
+0.10          -25.9                  12/12    17.2       -52.4      12/12    13.0
+0.05          -20.3                  12/12    17.0       -30.7      12/12    13.0
+0.00          -13.0                  12/12    13.0       -13.0      12/12    13.0</code></pre>
+<p><strong>Q-learning&#x27;s greedy policy is the 13-step path at every <code>eps</code>.</strong> That is what off-policy means: it prices the greedy policy no matter how it behaves. SARSA&#x27;s answer moves with <code>eps</code>, and at <code>eps = 0</code> the two coincide, because then the policy being followed is the greedy one.</p>
+<h2><code>eps</code> is not the whole exploration story</h2>
+<p>The <code>eps = 0</code> row above deserves suspicion. With no exploration at all, how did either of them find the goal?</p>
+<pre><code>eps   Q starts at   reachable pairs tried   greedy return
+0.0           0.0              148 of 148           -13.0
+0.0         -20.0              145 of 148           -13.9
+0.0        -200.0              145 of 148           -14.4
+0.1           0.0              148 of 148           -13.0
+0.1         -20.0              148 of 148           -13.4
+0.1        -200.0              148 of 148           -13.8</code></pre>
+<p>First, the denominator: only 148 of the table&#x27;s 192 cells can ever be updated, because the cliff squares are never occupied (stepping in returns the agent to the start) and the goal is terminal, which leaves 37 reachable states. So at <code>eps = 0</code> essentially every pair that exists gets tried.</p>
+<p>The reason is not optimism in the usual sense. Every reward here is negative, so the first backup of any action is about <code>q0 - 1</code> - <em>below</em> whatever the table started at. An action that has been tried therefore looks worse than one that has not, for <strong>any</strong> constant initialisation, which is why the <code>-200</code> row explores just as thoroughly. Greedy behaviour on such a table is exploration, and the bonus has simply moved out of <code>eps</code> and into the initialisation - worth knowing before you conclude that a run with <code>eps = 0</code> proves anything about <code>eps</code>-greedy.</p>
+<h2>Turning the exploration off is a change of policy</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2075%20-%20q-learning%20and%20sarsa/imgs/day75_2.png">
+<p>Here is the trap that follows from &quot;SARSA prices the policy it is running&quot;. Train with <code>eps = 0.1</code>, then deploy the table with the exploration switched off, as everybody does:</p>
+<pre><code>rule     deployed with eps   runs that reach the goal   steps when they do
+sarsa                 0.00                   22 of 30                 17.0
+sarsa                 0.05                   30 of 30                 38.2
+sarsa                 0.10                   30 of 30                 30.6
+q                     0.00                   30 of 30                 13.0
+q                     0.05                   30 of 30                 14.2
+q                     0.10                   30 of 30                 15.4</code></pre>
+<p><strong>Removing the exploration makes SARSA worse</strong>, and not by a little: in 8 of 30 runs the greedy readout never reaches the goal at all, while with the <code>eps</code> it learned under every run finishes. Keeping the exploration costs speed - 30.6 steps instead of 17 - and buys the 8 runs that would otherwise be stuck. Walking each failing policy until a square repeats finds the same thing every time - a square whose best action walks into the edge of the grid, which leaves the agent exactly where it was:</p>
+<pre><code>&gt;&gt;&gt;&gt;^&gt;vv&gt;&gt;&gt;v
+^^^&gt;&gt;^&gt;&gt;&gt;&gt;&gt;v
+^^&lt;^^^^^&gt;^^v
+^^^^^^^^^^^^
+Q row at (0, 4): [-19.337, -19.541, -19.655, -21.807]   (up, right, down, left)</code></pre>
+<p>Those four numbers are not a tie; &quot;up&quot; really is the argmax, by 0.2. In the safe rows far from the cliff the <code>eps</code>-greedy values are all nearly equal, and nothing in SARSA&#x27;s update ever asked whether the greedy policy read off that table makes progress. With <code>eps</code> on it does not matter - one random step pops the agent out. With <code>eps</code> off it is a dead end.</p>
+<p>Q-learning has no such problem: the policy it priced <em>is</em> the greedy one, so all 30 runs finish, and adding exploration at deployment only slows it down.</p>
+<h2>The maximum of noisy estimates is not the estimate of the maximum</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2075%20-%20q-learning%20and%20sarsa/imgs/day75_3.png">
+<p>Two states. From A, &quot;right&quot; ends the episode with 0; &quot;left&quot; goes to B, where each of ten actions ends the episode with a reward drawn from <code>N(-0.1, 1)</code>. Left is worth -0.1, so right is the correct action.</p>
+<pre><code>learner              left@10   left@50   left@100   left@300   Q(A, left) at the end
+Q-learning             0.905     0.835      0.400      0.130                 -0.0302
+double Q-learning      0.455     0.155      0.095      0.070                 -0.0392
+eps-greedy floor       0.050     0.050      0.050      0.050</code></pre>
+<p>At episode 10, 90.5% of Q-learning runs take the wrong action - chance would be 50%. Nothing is miscoded: <code>max</code> is doing exactly what it says, on ten numbers that are each a little wrong in a random direction, and the biggest of ten random errors is reliably positive.</p>
+<p>Double Q-learning fixes it by never letting one table both choose and judge:</p>
+<pre><code>if rng.random() &lt; 0.5:
+    nxt = 0.0 if done else q2[s2, int(q1[s2].argmax())]
+    q1[s, a] += alpha * (r + gamma * nxt - q1[s, a])
+else:
+    nxt = 0.0 if done else q1[s2, int(q2[s2].argmax())]
+    q2[s, a] += alpha * (r + gamma * nxt - q2[s, a])</code></pre>
+<p>One table picks the action, the other says what it is worth, so the noise that made an action look best does not also get to set its value: 45.5% at episode 10 and 15.5% by episode 50. By episode 300 double Q-learning is at 7.0%, close to the 5% floor that <code>eps</code>-greedy itself creates, while plain Q-learning is still at 13.0% - and both end with <code>Q(A, left)</code> near -0.03 and -0.04 against a true -0.1, so the damage was in <em>which action got taken</em>, long before the numbers settled.</p>
+<h2>Back to Day 73&#x27;s grid</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2075%20-%20q-learning%20and%20sarsa/imgs/day75_4.png">
+<p>The slippery 3x4 grid from Day 73, with the rules hidden this time - the learner may only call <code>step()</code>.</p>
+<pre><code>episodes   matches the optimum   worst V error      same, constant step 0.10
+     100                   76%           0.540                  67%,  0.614
+     500                   81%           0.383                  71%,  0.328
+   2,000                   88%           0.245                  88%,  0.177
+  10,000                   97%           0.102                  97%,  0.123</code></pre>
+<p>The first two columns use a decaying step size (<code>1/n^0.7</code>) and the last repeats the whole study with a constant 0.10: the decaying rule is ahead on policy agreement early and the two are level by 2,000 episodes, while the value-error column does not separate them at this budget.</p>
+<p>Day 73 reached <code>V(start) = 0.7453</code> in 46 value-iteration sweeps, or five exact solves, with the rules in hand. Here the same answer is being rebuilt from episodes, and it takes thousands of them. That cost is the entire reason the rest of this part exists: everything after today is about getting more out of each episode - or about not needing so many.</p>
+<h2>Four ways this goes wrong quietly</h2>
+<p><strong>Deploying greedy what you learned on-policy.</strong> SARSA&#x27;s table is the value of the exploring policy; the greedy version of it can contain a square that never leaves. 8 of 30 runs here.</p>
+<p><strong>Trusting a max over estimates.</strong> 90.5% wrong actions at episode 10 in a two-state problem, with no bug anywhere.</p>
+<p><strong>Reading <code>eps</code> as the whole exploration story.</strong> With negative rewards, every reachable state-action pair gets tried at <code>eps = 0</code>, whatever constant the table starts at.</p>
+<p><strong>Bootstrapping off a terminal state.</strong> It has no future, so its row must not be read; the module asserts that both targets collapse to just <code>r</code> when <code>done</code> is true, because if you forget, every episode that ends inherits whatever the table was initialised to.</p>
+<h2>Where this lives outside a toy</h2>
+<p>The on-policy/off-policy split in this article is the one that decides what a system is allowed to learn from. Off-policy means you can learn from data someone else collected: logged interactions, a replay buffer, an older version of the policy. On-policy means the data has to come from the policy you are improving right now, and anything stale has to be discarded or corrected.</p>
+<p>And the SARSA result is worth keeping for the systems you actually ship: if your agent explores in production, the safe-looking route may be the correct answer rather than a timid one - and if it does not explore in production, you have changed the policy you evaluated.</p>
+<p>The runnable module, the notebook, and an interactive page that animates all of this are in the repo: <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2075%20-%20q-learning%20and%20sarsa">day 75 on GitHub</a></p>
+</body>
+</html>

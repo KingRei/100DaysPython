@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Day 71 - The foundations of reinforcement learning: the environment interface / 強化學習的基礎：環境介面與向量化 rollout</title>
+<title>Day 71 - The environment interface: turning a task into a loop an agent can practise on / 強化學習的環境介面：把任務變成可以一直重練的迴圈</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect x='2' y='2' width='28' height='28' rx='7' fill='%23062434'/><circle cx='11' cy='12' r='4' fill='%2312b3b8'/><circle cx='21' cy='12' r='4' fill='%239d6bff'/><circle cx='16' cy='22' r='4' fill='%23ff9736'/></svg>">
 <style>
 :root{
@@ -105,7 +105,7 @@ footer{margin-top:32px;padding-top:16px;border-top:1px solid rgba(18,179,184,.25
 <div class="wrap">
 <header>
   <span class="day">Day 71</span>
-  <h1 data-i18n="title">強化學習的基礎：環境介面與向量化 rollout</h1>
+  <h1 data-i18n="title">強化學習的環境介面：把任務變成可以一直重練的迴圈</h1>
   <span class="spacer"></span>
   <div class="lang">
     <button id="btn-zh" class="on" onclick="setLang('zh')">中文</button>
@@ -160,8 +160,8 @@ footer{margin-top:32px;padding-top:16px;border-top:1px solid rgba(18,179,184,.25
 </div>
 <script>
 // DAY: 71
-// TITLE_ZH: 強化學習的基礎：環境介面與向量化 rollout
-// TITLE_EN: The foundations of reinforcement learning: the environment interface
+// TITLE_ZH: 強化學習的環境介面：把任務變成可以一直重練的迴圈
+// TITLE_EN: The environment interface: turning a task into a loop an agent can practise on
 // SUB_ZH: 教狗狗坐下：牠做一件事、你決定值不值一塊零食、牠就多做拿得到零食的事——強化學習就是把這個迴圈寫下來，而今天講的是發零食的那個東西。在任何學習演算法之前先有一個介面：reset 給狀態、step 給獎勵與下一個狀態，然後用**兩個**布林值說清楚「為什麼停下來」。這一天把這個介面量出來：把 terminated 跟 truncated 併成一個 done，start state 的價值會連正負號都反過來；而 rollout 的另一半是形狀——N 個環境一起走才有 batch 可以餵給 policy，autoreset、落後者、時間軸則是這個 batch 自己帶來的三個坑。
 // SUB_EN: Teaching a dog to sit: it acts, you decide whether that deserved a treat, and it does more of whatever earns treats - reinforcement learning is that loop written down, and this day is about the thing handing out the treats. Before any learning algorithm there is an interface: reset gives a state, step gives a reward and the next one, and **two** booleans say why the episode stopped. This day measures what that interface decides - merging terminated and truncated flips the sign of the start state's value - and the other half is shape: N environments stepped together are what makes a batch, and autoreset, stragglers and the time axis are the three potholes that batch brings with it.
 // FOLDER: day%2071%20-%20environment%20interfaces%20and%20vectorized%20rollout
@@ -746,8 +746,8 @@ function maskFrames(){
 }
 
 const DAY_META = {
-  title:{zh:'強化學習的基礎：環境介面與向量化 rollout',
-         en:'The foundations of reinforcement learning: the environment interface'},
+  title:{zh:'強化學習的環境介面：把任務變成可以一直重練的迴圈',
+         en:'The environment interface: turning a task into a loop an agent can practise on'},
   sub:{zh:'兩個布林值、一個時間軸、三條亂數流——都不是學習，但都會改變答案',
        en:'two booleans, one time axis, three random streams - none of it is learning, all of it changes the answer'},
   tabs:[

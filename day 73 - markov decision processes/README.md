@@ -85,7 +85,8 @@ is 3.8x the work when the policy is what you wanted.
 
 ```python
 pi = np.zeros(N, dtype=int)            # "up" everywhere - a proper policy
-work, V = 0, None
+work = 0
+V = None
 for rounds in range(1, max_rounds + 1):
     V, used = policy_evaluation(pi, gamma, slip, step_cost,
                                 sweeps=eval_sweeps,
@@ -181,7 +182,7 @@ The trap column is not monotone, because the policy is not sliding along a dial:
 0.90 it takes the short route past the trap, at 0.99 and 1.00 the long way round.
 
 And gamma=1 with **no step cost**: every policy that reaches the goal is worth 1.0, so the
-action values come out **exactly tied in 7 of the 9 non-terminal squares**. "The optimal
+action values **tie to within float noise in 7 of the 9 non-terminal squares**. "The optimal
 policy" is then whatever `argmax` returns on a tie - here one that wanders for **63.7
 steps**. The number is a tie-break artifact, which is exactly the point: with no step cost,
 nothing in the problem prefers a short path.
@@ -194,8 +195,8 @@ nothing in the problem prefers a short path.
    0.1287 behind where it actually matters.
 3. **Reading only the score of a reward function** - at -2.00 per step the optimum is to
    dive into the -1.
-4. **gamma=1 with nothing to lose by waiting** - 7 of 9 squares tie exactly, and "optimal"
-   becomes whatever the tie-break says: 63.7 steps.
+4. **gamma=1 with nothing to lose by waiting** - 7 of 9 squares tie, and "optimal" becomes
+   whatever the tie-break says: 63.7 steps.
 5. **Starting policy iteration from an improper policy** - the evaluation solve is singular
    and numpy hands back values around 1e15 without complaining.
 

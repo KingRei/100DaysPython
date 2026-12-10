@@ -1,4 +1,4 @@
-# The foundations of reinforcement learning: what the environment interface decides before any algorithm runs
+# The environment interface in reinforcement learning: turning a task into a loop an agent can practise on
 
 More details in:
 https://medium.com/100-days-of-python

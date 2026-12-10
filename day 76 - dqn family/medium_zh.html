@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>Day 76 — DQN：把表格換成函數之後，要補的五個洞</title>
+<style>
+body   { max-width: 46rem; margin: 3rem auto; padding: 0 1.5rem;
+         font-family: Georgia, 'Times New Roman', serif; font-size: 20px;
+         line-height: 1.7; color: #191919; background: #fff; }
+h1     { font-size: 2.1em; line-height: 1.2; margin: 0 0 .6em; }
+h2     { font-size: 1.5em; line-height: 1.3; margin: 1.8em 0 .4em; }
+h3     { font-size: 1.2em; margin: 1.5em 0 .3em; }
+p      { margin: 0 0 1.2em; }
+a      { color: #191919; }
+img    { max-width: 100%; display: block; margin: 1.6em auto; }
+pre    { background: #f2f2f2; border-radius: 4px; padding: 1em 1.2em;
+         overflow-x: auto; font-size: 15px; line-height: 1.5;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; }
+code   { background: #f2f2f2; padding: .1em .35em; border-radius: 3px;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; font-size: .85em; }
+pre code { background: none; padding: 0; font-size: inherit; }
+blockquote { border-left: 3px solid #191919; margin: 0 0 1.2em; padding-left: 1.2em;
+             font-style: italic; }
+hr     { border: none; border-top: 1px solid #ddd; margin: 2.5em 0; }
+li     { margin: .3em 0; }
+</style>
+</head>
+<body>
+<h1>Day 76 — DQN：把表格換成函數之後，要補的五個洞</h1>
+<p>程式碼：<a href="https://github.com/KingRei/100DaysPython/tree/master/day%2076%20-%20dqn%20family">day 76 on GitHub</a></p>
+<p><em>100 Days of Python - day 76</em></p>
+<p>有一件事，任何一個「本來用試算表記錄、後來想換成一條經驗法則」的人都遇過。試算表是一個案例 一格，所以改其中一格絕對不會弄壞另一格；經驗法則只有幾個旋鈕，所以你每修正一次，它對那些你 當下根本沒在想的案例的答案也會跟著偷偷改變。這是一筆交易，而且買到的東西是有價值的——經驗 法則可以回答一個你從來沒見過的案例。代價是：你再也不能「一次只修一件事」。</p>
+<p>Day 75 是一格一個數字。今天那張表變成一個函數，而這筆交易會露出牙齒。</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2076%20-%20dqn%20family/imgs/day76_overview.png">
+<h2>它在強化學習裡的位置</h2>
+<p>Day 73 在規則已知時解 MDP；Day 74 從回合估一個固定策略；Day 75 從回合學一個策略，用的是表格。 今天的更新式跟 Day 75 一模一樣——</p>
+<pre><code>loss = ( r + gamma * max_b Q_target(s&#x27;, b) - Q(s, a) )^2</code></pre>
+<p>——只是改成用梯度下降去配，而不是寫進某一格。這一個改動是強化學習能離開玩具世界的原因，也是 三件事同時壞掉的原因。</p>
+<p>Sutton 把這個組合叫 <strong>deadly triad（致命三角）</strong>：bootstrap 的目標（你在配的那個標籤是用自己 現在的估計算出來的）、函數近似（參數共用，所以一次更新會動到它根本不是在講的狀態）、以及 off-policy 的資料（那些轉移不是被估的那個策略收集的）。DQN 的前三個零件各對準其中一支： replay buffer 對資料、target network 對 bootstrap、double Q 對「在共用參數的函數上取 max」。 後兩個——dueling 兩頭與 prioritised replay——其實不是在修三角，它們修的是可識別性與樣本效率。 這篇的重點是<strong>把每一個零件量出來</strong>，而不是引用論文。</p>
+<p>世界刻意維持很小：Day 75 的懸崖、48 格，<code>Q*</code> 還是可以用 value iteration 解出來。下面每個數字 都是對著那個精確答案打的分；除非某張表另外註明，否則都是 8,000 步環境互動、8 個 seed，網路是 16 輸入 / 32 隱藏 / 4 輸出的 tanh 網路、Adam <code>lr = 0.01</code>、batch 32、replay 容量 2,000、target network 每 200 次更新複製一次、<code>gamma = 1</code>、<code>eps</code> 在前半段從 0.5 退火到 0.05。</p>
+<h2>這筆交易，用數字看</h2>
+<pre><code>def features(s):
+    &quot;&quot;&quot;What the network sees: which row and which column, as two one-hots.&quot;&quot;&quot;
+    r, c = divmod(s, COLS)
+    x = np.zeros(ROWS + COLS)
+    x[r] = 1.0
+    x[ROWS + c] = 1.0
+    return x</code></pre>
+<pre><code>狀態  動作  表格格子  網路輸入  網路參數  倍數
+----  ----  --------  --------  --------  ----
+48    4     192       16        676       3.52</code></pre>
+<p>網路<strong>並沒有比較小</strong>——它的數字是表格的 3.52 倍。它買到的是：它讀的是一段描述（「第 2 列、 第 7 行」）而不是一個索引，所以它學到關於某一格的任何事，都會滲到同列、同行的那些格子去。 <strong>那個滲漏就是你換成函數的唯一理由</strong>，而下面每一個壞法，都是同一件事從不同角度看。</p>
+<h2>致命三角，七個狀態就看得到</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2076%20-%20dqn%20family/imgs/day76_0.png">
+<p>Baird 的反例是能展示這個問題的最小東西。七個狀態、八個權重、線性的值函數，而且<strong>每個獎勵都是 零</strong>——所以 <code>V = 0</code> 就是精確答案，任何成長都是發散。</p>
+<pre><code>td = 0.0 + gamma * (X[s2] @ w) - (X[s] @ w)
+w = w + alpha * rho * td * X[s]        # rho = pi/b，off-policy 的比值</code></pre>
+<pre><code>取樣方式                             2,000 次更新後最大的權重  前三個狀態的 V
+-----------------------------------  ------------------------  ----------------------
+off-policy（行為策略 ≠ 被估的策略）  2,823.9                   5026.1、4728.6、4980.7
+on-policy（策略自己會去的狀態）      8.46                      0.01、0.01、0.01</code></pre>
+<p>權重大約每幾百次更新就翻倍：19.6 → 35.0 → 74.5 → 159.0 → … → 2,823.9。沒有任何一行寫錯。 把<strong>同一份程式碼</strong>餵給「被估的那個策略自己收集的資料」，它就不再成長——200 次更新時 9.77、 2,000 次時 8.46，還在慢慢往下——前五個狀態停在 0.01。差別只有一件事：資料是誰收集的。</p>
+<h2>為什麼要 replay buffer：一個回合是一條路，不是一份樣本</h2>
+<pre><code>buf.add(s, a, r, s2, done)                 # 每一步都進去
+...
+idx, w, (bs, ba, br, bs2, bdone) = buf.sample(batch)</code></pre>
+<p>梯度下降假設一個 batch 是「你要配的那個東西」的樣本。但 agent 產生的是一條路——這裡用的是 <strong>完全隨機</strong>的走法（四個方向等機率），這樣量到的就只有「順序」這件事，不會混進探索排程：</p>
+<pre><code>                                 連續   從 buffer 抽
+-------------------------------  -----  ------------
+一個 batch（32 筆）裡的相異格子  9.1    12.6
+batch 內部相鄰的比例             96.7%  31.6%</code></pre>
+<p>第二列那兩個數字其實是同一個判斷（這兩筆轉移是不是最多差一格），一次套在連續 32 步的視窗上、 一次套在隨機抽的 32 筆上；整條 2,000 步走法的同一個比例是 96.6%，是同一件事再講一次，不是 另一個佐證。連續 32 步只是在某個角落繞——走法站得上去的 37 格（48 格裡有 10 格是懸崖、1 格是 終點）裡的 9.1 格。</p>
+<p>注意右邊那一欄<strong>沒有</strong>在宣稱什麼。從起點角落出發的隨機走法本來就大部分時間待在同幾格，buffer 當然也繼承了這個偏斜；12.6 只是「從同一個歪掉的分布獨立抽 32 次」會長的樣子。buffer 不是讓 資料變好，也不是把資料攤到整個世界，它拿掉的是<strong>順序</strong>——讓連續幾次梯度更新不再一起拉同一個 角落。</p>
+<h2>逐一加零件：每個到底值多少</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2076%20-%20dqn%20family/imgs/day76_1.png">
+<p>八千步、八個 seed，對著精確的 <code>Q*</code> 打分：</p>
+<pre><code>設定                                rms 中位數  rms 平均  sem    收在 50 以上的次數  走得到終點
+----------------------------------  ----------  --------  -----  ------------------  ----------
+純 Q-learning，沒 replay 沒 target  221.81      202.73    56.76  6 of 8              2 of 8
+＋ replay buffer                    18.21       28.98     11.60  2 of 8              2 of 8
+＋ target network                   5.10        6.72      2.13   0 of 8              2 of 8
+＋ double Q                         2.67        6.07      2.85   0 of 8              2 of 8
+＋ prioritised replay               3.96        3.80      0.81   0 of 8              5 of 8
+＋ dueling heads                    7.19        6.98      1.74   0 of 8              2 of 8</code></pre>
+<p>這裡的結果是重尾的：一次執行要嘛學到了東西、要嘛就炸開，中間幾乎沒有。所以平均值其實主要在 報告「有幾次炸開」。把下面論點所依賴的那四列拆成每個 seed 來看：</p>
+<pre><code>設定                                每個 seed 的 rms
+----------------------------------  -----------------------------------------------------------
+純 Q-learning，沒 replay 沒 target  50.26、328.71、22.95、32.90、339.64、376.75、114.91、355.71
+＋ replay buffer                    1.27、76.66、0.98、0.95、42.53、1.34、73.04、35.08
+＋ target network                   5.26、5.03、12.45、4.87、1.37、5.18、0.81、18.82
+＋ double Q                         1.85、3.08、0.60、1.82、2.25、25.07、6.04、7.82</code></pre>
+<p><strong>先讀「炸開」那一欄。</strong> 兩個零件都沒有時，八次有六次收在 50 以上；只加 replay buffer 剩兩次； 等 target network 把標籤釘住之後是零次。<strong>這兩個修補買到的是「拿掉一種失敗模式」，不是「少幾 分誤差」。</strong> 不過要記得哪個比較屬於哪個零件：<strong>target network 自己的貢獻是「兩次」降到「零 次」，那個「六次」是兩個零件合起來的。</strong></p>
+<p>中位數確實一路往下掉——222、18.2、5.1、2.7——但只有第一階大過雜訊：204 對上 57 的標準誤， 3.6 倍。從 replay buffer 之後每一階都只有大約一個標準誤，所以能講的是整段樓梯，不是其中 某一階。</p>
+<p>最後兩列修的是一個 48 格、16 個特徵的世界本來就很輕微的症狀——但有一個例外必須講出來，因為它 就印在表上：<strong>prioritised replay 是唯一一列「走得到終點的次數變多」的（5 of 8，其他列都是 2 of 8）</strong>。在八個 seed 下，雙尾精確檢定大約 p = 0.3，所以這只是「值得注意」而不是「已經成立」。 一張只有平均值、沒有離散度的表會引導你做出執行支撐不了的結論；一張被我悄悄裁掉幾列的表也會。</p>
+<h2>max，又一次</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2076%20-%20dqn%20family/imgs/day76_2.png">
+<p>Day 75 用一張表跟十個有雜訊的動作量過最大化偏差。這裡雜訊換成近似本身：一次更新會把它根本 不是在講的格子抬起來，而 <code>max</code> 就挑了剛好被抬到的那個動作。</p>
+<pre><code>步數       DQN   double DQN
+ 1000    16.44         8.25
+ 2000    19.43         5.03
+ 3000    18.82         1.68
+ 4000    15.84        -1.25
+ 5000    12.62        -2.13
+ 6000     9.57        -1.92
+ 7000     6.53        -2.06
+ 8000     3.89        -2.31</code></pre>
+<pre><code>pick = net.q(x2).argmax(axis=1)              # 線上網路挑動作
+boot = q_next[np.arange(len(pick)), pick]    # target 網路打分</code></pre>
+<p>把這兩件工作拆開就是 Double DQN 的全部：前期的高估從 16.4 砍成 8.3，再花大約三千步降完剩下 的部分——而同一個時間點純 DQN 還在 18.8，正在慢慢相信完自己那個最好聽的錯誤。注意 double 那 一欄之後會略微<strong>負</strong>——把「挑動作」跟「打分」拆開不保證無偏，它只是把那股往上推的系統性力量 拿掉。</p>
+<h2>dueling：兩個頭只有合在一起才有定義</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2076%20-%20dqn%20family/imgs/day76_3.png">
+<pre><code>v = h @ self.p[&#x27;Wv&#x27;] + self.p[&#x27;bv&#x27;]          # 這一格值多少
+adv = h @ self.p[&#x27;Wa&#x27;] + self.p[&#x27;ba&#x27;]        # 每個動作比平均好多少
+centred = adv - adv.mean(axis=1, keepdims=True) if self.mean_subtract \
+    else adv
+return v + centred, (x, h, adv)</code></pre>
+<p>那個 <code>if self.mean_subtract</code> 就是下面那張表在 A/B 的開關。</p>
+<p><code>Q = V + A</code> 每個狀態多一個自由度：V 加 5、每個 advantage 減 5，<code>Q</code> 一動也不動。減掉平均就把它 釘住。</p>
+<p>各四個 seed：</p>
+<pre><code>有減平均  rms 中位數  sem   V − meana Q 的平均  seed 之間的差距
+--------  ----------  ----  ------------------  ---------------
+有        6.40        3.52  0.000               0.000
+沒有      3.24        0.62  6.611               4.349</code></pre>
+<p>那個 <code>0.000</code> 是算術不是學習：減了平均之後，<code>V = mean_a Q</code> 是公式逼出來的。真正量到的是旁邊 那一欄——沒有減平均時，兩個頭怎麼分那個值就看梯度把它們留在哪，而這個分法在不同 seed 之間可以 差到 4.3。沒有任何警告。它會開始有影響，是在有人把 V 那一頭當成「這個狀態有多好」來讀的那 一刻。</p>
+<p>兩欄準確度在四個 seed 下分不開，而且那也不是重點；真要說的話沒釘住的那列分數還略好一點——這 正是為什麼「可識別性」要從公式論證，而不是從排行榜論證。</p>
+<h2>prioritised replay，與那棵 segment tree</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2076%20-%20dqn%20family/imgs/day76_4.png">
+<p>照 TD 誤差取樣，會改掉 loss 當初定義在哪個分布上，所以要用 importance-sampling 權重補回來：</p>
+<pre><code>w = (1.0 / (self.n * np.maximum(p, 1e-12))) ** self.beta
+w = w / w.max()</code></pre>
+<p>各四個 seed，<code>beta</code> 在訓練過程中從 0.4 退火到 1：</p>
+<pre><code>取樣方式             rms 中位數  rms 平均  sem
+-------------------  ----------  --------  ----
+均勻 replay          1.84        1.84      0.51
+優先取樣 ＋ IS 權重  3.96        3.17      0.83
+優先取樣，忘了權重   3.87        4.25      1.03</code></pre>
+<p>在這個任務上，優先取樣<strong>並不划算</strong>：兩個統計量下均勻 replay 都是最好的那一列，而用平均來看， 它跟「忘了權重」那一列差 2.41、合併標準誤 1.15，是 2.1 倍——差距不大，但方向是對優先取樣不利 的，而八個 seed 的 ablation 也指向同一邊。</p>
+<p>這張表<strong>不能</strong>拿來替「不補權重」辯護。補的是<strong>你到底在最小化哪一個函數</strong>，而一個 48 格世界的 分數看不見這件事。</p>
+<p>segment tree 是 Day 29 的，而它出現在這裡的理由值得量一次：</p>
+<pre><code>buffer 大小  樹高  一批 32 筆，樹（µs）  一批 32 筆，重算所有優先度（µs）
+-----------  ----  --------------------  --------------------------------
+1,000        10    293                   16
+10,000       14    402                   58
+50,000       16    464                   224
+100,000      17    992                   674
+500,000      19    684                   2,861</code></pre>
+<p><strong>讀形狀，不要讀格子。</strong> 兩欄做的是同樣兩件事（把 32 個新優先度寫回去、再抽下一批 32 筆）： 樹那欄對 <code>n</code> 幾乎是平的（那就是那個 log），掃描那欄則跟著 <code>n</code> 長，而這一次的交叉點落在 十萬到五十萬筆之間。 <code>O(log n)</code> 對 <code>O(n)</code> 是真的，常數也是真的——樹是在 Python 層一層層走，而樸素版是一次 C 層的 <code>cumsum</code>，所以玩具尺寸下反而是樹比較慢。這些是在一台共用機器上跑一次的實際時間，不同次之間 會差幾十個百分點，所以這裡沒有任何一格是可以單獨引用的數字，交叉點也會跟著跑。真實的 buffer 裝一百萬筆；玩具的 不會。</p>
+<h2>loss 不是策略</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2076%20-%20dqn%20family/imgs/day76_5.png">
+<p>下面就是 ablation 裡 <code>＋ double Q</code> 那一列的同樣八次執行，逐個 seed 攤開：</p>
+<pre><code>seed  對 Q* 的 rms  動作跟最佳一致  貪婪走法        步數
+   0         1.85            81%  走到終點          13
+   1         3.08            54%  永遠走不到        200
+   2         0.60            70%  走到終點          13
+   3         1.82            70%  永遠走不到        200
+   4         2.25            43%  永遠走不到        200
+   5        25.07            16%  永遠走不到        200
+   6         6.04            84%  永遠走不到        200
+   7         7.82            32%  永遠走不到        200</code></pre>
+<p>seed 2 只有 <strong>70%</strong> 的格子選的動作跟最佳策略一致，照樣走出 13 步的最佳路線——因為那條路只會 經過十幾格。seed 6 跟 <code>Q*</code> 一致的格子比誰都多（84%），卻完全走不到——它錯的那幾格剛好在路上。 照誤差排也沒用：seed 4 的 2.25 卡住了，而 seed 2 的 0.60 與 seed 0 的 1.85 沒有。策略是對值取 argmax，那是一個階梯函數：<strong>loss 曲線看不出你拿到的是哪一種。</strong></p>
+<h2>四個不會報錯的壞法</h2>
+<p><strong>把 loss 當成你真正在乎的東西。</strong> 上面八次裡有六次永遠走不到終點，而誤差那一欄並不是照這個 順序排的。</p>
+<p><strong>讓目標邊配邊動。</strong> ablation 的第二、三列（只差這一個零件）：只有 replay buffer 時八次還有 兩次收在 rms 50 以上，加了 target network 之後是零次。</p>
+<p><strong>相信一個「參數共用的函數」上的 max。</strong> 那個高估不是資料的雜訊，是近似在動作之間滲漏。</p>
+<p><strong>優先取樣卻不補權重。</strong> 取樣照常運作，而你最小化的已經是另一個函數——正是那種「分數看不出來」 的 bug。</p>
+<h2>真實世界裡長什麼樣</h2>
+<p>這一頁上的每一個東西都是真 DQN 的形狀：一個 replay buffer、一個每隔幾百次更新複製一次的 target network、兩個頭、一棵 sum tree，以及一條 Day 75 的 loss。真的那個多出來的是規模—— 輸入是畫面而不是 16 個數字、buffer 裝一百萬筆、前面接一個卷積骨幹——而那些修補在那邊只會更 重要，不會更不重要，因為「狀態之間會互相滲漏」正是網路能處理一個它從來沒列舉過的世界的原因。</p>
+<p>該給的出處：experience replay 是 Lin（1992），被 Mnih 等人（2013）拿去跑大規模；target network 出現在 Mnih 等人（2015）；double Q-learning 是 van Hasselt（2010），也就是 Day 75 在表格上用的那個版本，而 van Hasselt、Guez、Silver（2016）是把同一個估計式放進 DQN； dueling 兩頭是 Wang 等人（2016）；prioritised replay 是 Schaul 等人（2016）；七個狀態的反例 是 Baird（1995）。</p>
+<p>可以直接跑的模組、notebook，以及把這些全部動畫化的互動頁面都在 repo 裡： <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2076%20-%20dqn%20family">day 76 on GitHub</a></p>
+</body>
+</html>

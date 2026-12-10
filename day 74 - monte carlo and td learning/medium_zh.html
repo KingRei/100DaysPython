@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>Day 74 — Monte Carlo 與 TD learning：沒有規則表的時候，怎麼把經驗變成價值</title>
+<style>
+body   { max-width: 46rem; margin: 3rem auto; padding: 0 1.5rem;
+         font-family: Georgia, 'Times New Roman', serif; font-size: 20px;
+         line-height: 1.7; color: #191919; background: #fff; }
+h1     { font-size: 2.1em; line-height: 1.2; margin: 0 0 .6em; }
+h2     { font-size: 1.5em; line-height: 1.3; margin: 1.8em 0 .4em; }
+h3     { font-size: 1.2em; margin: 1.5em 0 .3em; }
+p      { margin: 0 0 1.2em; }
+a      { color: #191919; }
+img    { max-width: 100%; display: block; margin: 1.6em auto; }
+pre    { background: #f2f2f2; border-radius: 4px; padding: 1em 1.2em;
+         overflow-x: auto; font-size: 15px; line-height: 1.5;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; }
+code   { background: #f2f2f2; padding: .1em .35em; border-radius: 3px;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; font-size: .85em; }
+pre code { background: none; padding: 0; font-size: inherit; }
+blockquote { border-left: 3px solid #191919; margin: 0 0 1.2em; padding-left: 1.2em;
+             font-style: italic; }
+hr     { border: none; border-top: 1px solid #ddd; margin: 2.5em 0; }
+li     { margin: .3em 0; }
+</style>
+</head>
+<body>
+<h1>Day 74 — Monte Carlo 與 TD learning：沒有規則表的時候，怎麼把經驗變成價值</h1>
+<p>程式碼：<a href="https://github.com/KingRei/100DaysPython/tree/master/day%2074%20-%20monte%20carlo%20and%20td%20learning">day 74 on GitHub</a></p>
+<p><em>100 Days of Python - day 74</em></p>
+<p>要判斷一條回家的路好不好，你其實有兩種做法。第一種是整條開完，記下「今天花了五十分鐘」， 開個幾週之後就有一個還不錯的平均。第二種更省，而且你每天都在無意識地做：開出去兩分鐘，看到 橋上已經在塞，你<strong>當下</strong>就把這條路的評價改掉——不是因為這趟結束了，而是因為你對「從這裡到 家大概還要多久」本來就有個粗略的感覺。</p>
+<p>這兩種做法就是今天的兩個演算法。第一種是 Monte Carlo：等結束，用真的發生的事。第二種是 temporal-difference learning（TD）：走一步真的，剩下的用自己現在的估計補上去。今天其他所有 東西，都是從這一個差別長出來的。</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2074%20-%20monte%20carlo%20and%20td%20learning/imgs/day74_overview.png">
+<h2>它在強化學習裡的位置</h2>
+<p>Day 73 手上有整本規則書：轉移機率與獎勵都是寫好的表，所以一個策略值多少是線性代數。今天學習 者只拿得到回合，其他什麼都沒有。這件事叫 <strong>prediction（預測）</strong>——算出一個<strong>固定</strong>策略值多少， 是整個迴圈的一半；另一半「要選哪個動作」得先有這一半才站得住。</p>
+<p><strong>它刪掉什麼。</strong> 模型。學習的程式碼裡沒有任何一個 <code>P[s, a, s&#x27;]</code>。這也正是 Part 10 後面還有 那麼多天的原因：那張表是 <code>|S| x |A| x |S|</code> 個數字，真實的問題幾乎沒有小到寫得下來的。</p>
+<p><strong>它留下什麼。</strong> 狀態與延遲獎勵——正是 Day 72 的 bandit 丟掉的兩樣東西。獎勵可能在做決定的 二十步之後才出現，而整件事就是把功勞沿著這段距離傳回去。</p>
+<p><strong>之後會在哪裡再看到它。</strong> TD 中間那個量，</p>
+<pre><code>delta = r + gamma * V(s&#x27;) - V(s)</code></pre>
+<p>叫 TD error，而它就是 DQN 裡那個神經網路在回歸的東西；下面會出現的 <code>lambda</code> 跟 PPO 的 GAE 裡的 <code>lambda</code> 是同一個；分散式的 actor-learner 架構在機器之間搬的就是 n 步報酬。這一頁的程式 是表格式的，但這條更新式活到了最後。</p>
+<p><strong>它教不了什麼。</strong> 這裡沒有任何地方在選動作，也沒有任何地方在探索。整頁的回合都是同一個固定 策略跑出來的——這也正是這些數字能跟精確答案對帳的原因。</p>
+<h2>世界，與那把尺</h2>
+<p>兩個世界，因為它們各自擅長展示不同的東西。</p>
+<pre><code>GRID = grid_world()          # Day 73 那張會打滑的 3x4 格子，策略固定
+WALK = walk_world()          # 19 格的 random walk</code></pre>
+<pre><code>世界  狀態數  平均一回合  V(起點)
+----  ------  ----------  -------
+grid  9       5.25 步     +0.7453
+walk  19      70.0 步     0.0000</code></pre>
+<p>grid 就是 Day 73 的格子、用 Day 73 的最佳策略去評估，所以 <code>V(start) = 0.7453</code> 正是那天解出來 的同一個數字。那兩個回合長度也是<strong>解出來的不是抽樣的</strong>——期望步數同樣是一次線性解：</p>
+<pre><code>def mean_episode_length(self):
+    &quot;&quot;&quot;Expected steps to absorption from a uniform random start, solved exactly.&quot;&quot;&quot;
+    P = self.matrix()[np.ix_(self.live, self.live)]
+    steps = np.linalg.solve(np.eye(len(self.live)) - P, np.ones(len(self.live)))
+    return float(steps.mean())</code></pre>
+<p>我們留著模型，是為了讓下面每一個估計都能跟精確答案比。學習者看不到它，它唯一能呼叫的是 <code>world.episode(rng)</code>。</p>
+<h2>一個回合，兩個目標</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2074%20-%20monte%20carlo%20and%20td%20learning/imgs/day74_0.png">
+<p>兩個方法拿到的是同一串 <code>(狀態, 獎勵, 下一個狀態)</code>，差別只在要從裡面取什麼：</p>
+<pre><code>G = returns_from(rewards)             # 真的發生的事：從 t 一路加到結束
+mc_target = G[t]
+
+tail = nexts[t]                       # 這一步實際走到哪
+v_next = 0.0 if tail in world.terminal else V[tail]
+td_target = rewards[t] + gamma * v_next</code></pre>
+<p>圖裡那個回合，起點那一格的兩個目標是 <code>G = +0.840</code> 跟 <code>r + V(s&#x27;) = +0.762</code>，而兩個都在估 <code>0.7453</code>。前者要走完五步、等回合結束；後者走一步就有了。</p>
+<p>接著量「目標本身有多抖」。兩邊都用<strong>正確的</strong> <code>V</code> 去 bootstrap，所以比的只有目標的雜訊：</p>
+<pre><code>mc.append(returns_from(rewards)[0])
+td.append(rewards[0] + (0.0 if tail in world.terminal else GAMMA * world.V[tail]))</code></pre>
+<pre><code>世界  Monte Carlo 的目標  TD 的目標   倍數
+----  ------------------  ----------  ------
+grid  std 0.2468          std 0.0347  7.12x
+walk  std 1.0000          std 0.1000  10.00x</code></pre>
+<p>walk 的 10.00 是算出來的不是碰巧，而且值得看清楚為什麼：從 walk 正中間出發，報酬只會是 +1 或 −1，所以標準差剛好是 1；而 TD 的目標是鄰居那格的值，+0.1 或 −0.1。每一次都剛好小十倍。</p>
+<h2>誤差到底住在哪裡</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2074%20-%20monte%20carlo%20and%20td%20learning/imgs/day74_2.png">
+<p>整件事跑 400 次，再把估計拆開。<code>MSE = bias^2 + variance</code> 是恆等式不是量測；模組裡印它只是 為了讓兩欄加得起來這件事可以被信任。</p>
+<pre><code>方法                              平均      偏差   variance      mse
+Monte Carlo (running average)  0.7481  +0.0028   0.00069  0.00070
+Monte Carlo (constant 0.05)    0.7369  -0.0085   0.00147  0.00154
+TD(0) (constant 0.05)          0.4656  -0.2797   0.00132  0.07955</code></pre>
+<p>Monte Carlo 的平均落在真值上，剩下的全是散佈。TD(0) 低了 0.28，而且方向固定——因為它在拿一個 還幾乎全是 0 的 <code>V</code> 來 bootstrap，價值得從終點那格一次一步地往回走。</p>
+<p><strong>這個偏差是預算不是極限。</strong> 表格式的 TD(0) 一樣會收斂到跟 Monte Carlo 相同的精確值；兩百個 回合只是不夠讓資訊傳回來而已。在固定預算下量到的偏差，講的是預算。</p>
+<h2>步長比更新式更能決定勝負</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2074%20-%20monte%20carlo%20and%20td%20learning/imgs/day74_1.png">
+<p>兩個方法共用同一個旋鈕：</p>
+<pre><code>def step_size(alpha, decay, count):
+    return alpha if decay == 0.0 else alpha / (count ** decay)</code></pre>
+<p><code>decay=0</code> 是固定步長；<code>alpha=1, decay=1</code> 就是單純的 <code>1/n</code> 平均，也就是「對一個固定的量求平均」 的無偏做法。把每種規則都發給兩個方法，讓它們打一場：</p>
+<pre><code>grid（一回合 5.25 步）                walk（一回合 70 步）
+步長規則          MC      TD          步長規則          MC      TD
+constant 0.02  0.0844  0.3889        constant 0.02  0.1980  0.4147
+constant 0.05  0.0545  0.1497        constant 0.05  0.1071  0.2706
+constant 0.10  0.0812  0.0605        constant 0.10  0.1604  0.1198
+constant 0.20  0.1231  0.0954        constant 0.20  0.2468  0.0693
+constant 0.30  0.1560  0.1203        constant 0.30  0.3157  0.1261
+1 / n          0.0389  0.3399        1 / n          0.0968  0.3583
+1 / n^0.7      0.0536  0.0470        1 / n^0.7      0.1291  0.2272</code></pre>
+<p>這張表掉出兩件事。</p>
+<p><strong>Monte Carlo 可以用 <code>1/n</code>，TD 不行。</strong> 報酬是一個「永遠不會變的量」的樣本，所以把它們平均起來 正是該做的事，而 <code>1/n</code> 在兩個世界裡都是 Monte Carlo 那一欄最好的一格。TD 的目標是用 <code>V</code> 組出來 的，而 <code>V</code> 一直在動；<code>1/n</code> 會在 <code>V</code> 還沒對之前就停止聽，於是它在兩個世界裡都是 TD 那一欄<strong>倒數 第二差</strong>的一格——grid 上 0.3399 對該欄最好的 0.0470，差七倍以上；唯一比它更差的，是一個單純太小 的步長（0.02）。</p>
+<p><strong>而且世界也有一票。</strong> grid 的一個回合是 5.25 步，整張表最好的一格是 Monte Carlo 的 0.0389， TD 最好是 0.0470；walk 的一個回合 70 步，結果翻過來：TD 0.0693 對 Monte Carlo 0.0968。最合理 的解釋是回合長度——回合越長，一次報酬要扛的意外就越多——但這兩個世界不只差在長度（9 格對 19 格、 一邊有每步成本一邊沒有），所以這是「兩個資料點」而不是一個把變因隔離開的實驗。</p>
+<p>所以「誰收斂得比較快」不是更新式的性質，是（更新式、步長）這一對的性質；而你有哪些步長可以用， 是由「你的目標會不會動」決定的。</p>
+<h2>中間那一片</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2074%20-%20monte%20carlo%20and%20td%20learning/imgs/day74_3.png">
+<p><code>n</code> 就是「先用幾個真的獎勵，再回頭相信自己」：</p>
+<pre><code>end = min(t + n, T_)
+G = 0.0
+for j in range(end - 1, t - 1, -1):
+    G = rewards[j] + gamma * G
+tail = nexts[end - 1]
+bootstrapped = (end &lt; T_) or (truncated and bootstrap_on_truncation)
+if bootstrapped and tail not in world.terminal:
+    G += (gamma ** (end - t)) * V[tail]</code></pre>
+<p>（第二個條件是有在做事的，下面講時間上限那一節量的就是它。）</p>
+<p>n=1 是 TD(0)；<code>n</code> 大到超過回合長度就是 Monte Carlo——不是「大致上一樣」，是<strong>同一套算術</strong>， 模組直接 assert 這件事：</p>
+<pre><code>a = td_prediction(60, GRID, seed=42, alpha=0.1, n=10_000)[0]
+b = mc_prediction(60, GRID, seed=42, alpha=0.1, decay=0.0, first_visit=False)[0]
+assert np.abs(a - b).max() &lt; 1e-12</code></pre>
+<p>在 walk 上，每一根都給它自己最好的步長之後，最好的答案兩端都不是：</p>
+<pre><code>n                1       2       4       8      16      32      64    整個回合
+rms         0.0802  0.0688  0.0696  0.1018  0.0999  0.1311  0.1880  0.2742
+sem         0.0058  0.0056  0.0053  0.0045  0.0076  0.0124  0.0167  0.0259
+最佳 alpha    0.20    0.10    0.05    0.02    0.02    0.02    0.02    0.02</code></pre>
+<p>這張表有兩個地方要看仔細。最後一欄跟其他欄是<strong>同一個估計式</strong>（every-visit、固定步長），所以它 真的是「n 大到超過回合長度」而不是換了一個方法；而左邊那三欄之間的差距，比它們自己的標準誤還 小——那一端是一片高原，不是一個贏家。清楚的是右邊那一端，差了好幾個標準誤。</p>
+<p>也注意那排步長：一次 backup 扛的獎勵雜訊越多，它要的步長就越小。用同一個固定的 alpha 去比各種 n，量到的是 alpha 不是 n。</p>
+<h2>λ：一次把所有 n 平均起來</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2074%20-%20monte%20carlo%20and%20td%20learning/imgs/day74_4.png">
+<p>與其挑一個 <code>n</code>，不如把<strong>所有</strong> n 步報酬加權平均，權重 <code>(1-lambda) * lambda^(n-1)</code>。寫成加總 看起來很貴，寫成遞迴就只是一次反向掃描：</p>
+<pre><code>for t in range(T_ - 2, -1, -1):
+    v_next = V[nexts[t]] if nexts[t] not in world.terminal else 0.0
+    acc = rewards[t] + gamma * ((1 - lam) * v_next + lam * acc)
+    out[t] = acc</code></pre>
+<p>而實務上也沒人這樣寫，因為它還是要等整個回合。真的在跑的版本給每一格帶一個 <strong>eligibility trace</strong>——每次造訪就加 1、每走一步乘上 <code>gamma * lambda</code>——然後把每個 TD error 分給還「有資格」的格子：</p>
+<pre><code>e *= gamma * lam
+e[s] += 1.0
+dV += alpha * delta * e</code></pre>
+<p><code>gamma=1, lambda=0.9</code> 時，一個 TD error 對後面那幾格的價值是 <code>1.0, 0.9, 0.81, 0.729, 0.6561</code>。 兩種觀點（前向算 λ-return、後向用 trace）在離線更新下是同一組數字，而模組不是去背定理、是 把差距量出來：200 個回合裡，前向與後向最大的差是 <strong>4.7e-16</strong>，而每個回合的更新量平均約 0.45。</p>
+<pre><code>lambda        0.00    0.40    0.80    0.90    0.95    0.99    1.00
+rms         0.0733  0.0671  0.0768  0.1069  0.1107  0.1749  0.2958
+sem         0.0035  0.0035  0.0052  0.0095  0.0079  0.0192  0.0273</code></pre>
+<p>最小的是 <code>lambda = 0.4</code>，但它只比 <code>lambda = 0</code> 低 0.0062，而每一欄的標準誤是 0.0035——又是一片 高原。清楚的訊號一樣在最右邊。</p>
+<p><code>lambda = 1.0</code> 那一欄帶的是另一種警告。<strong>離線的 <code>lambda = 1</code> 恰好就是 every-visit Monte Carlo</strong>， 模組直接 assert 這件事：</p>
+<pre><code>f1 = lambda_return(rewards, nexts, V, WALK, 1.0)
+assert np.abs(f1 - returns_from(rewards)).max() &lt; 1e-12</code></pre>
+<p>不穩的是 <strong>online</strong> 那個版本：累積 trace 在 70 步的回合上會把一個 TD error 再餵回產生它的那條 trace，試過的 5 個步長裡有 2 個直接發散到無限大。所以「<code>lambda = 1</code> ＋ online trace」不是 Monte Carlo 的替代品，即使它們用的目標一模一樣。</p>
+<h2>同一批資料，兩個不同的答案</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2074%20-%20monte%20carlo%20and%20td%20learning/imgs/day74_5.png">
+<p>這個實驗才真的說清楚 TD 在做什麼。八個回合，反覆重播到兩個更新式都不再動為止：</p>
+<pre><code>A, 0 -&gt; B, 0        B, 1   (六次)        B, 0</code></pre>
+<pre><code>batch Monte Carlo   V(A) = 0.00   V(B) = 0.75
+batch TD(0)         V(A) = 0.75   V(B) = 0.75</code></pre>
+<p>Monte Carlo 說 A 值 0，而它沒有算錯：A 只被造訪過一次、那次的報酬是 0，而 0 正是對這批資料裡 的報酬<strong>平方誤差最小</strong>的那個數字。</p>
+<p>TD 說 A 值 0.75。它根本不看報酬，它看的是轉移：A 每一次都走到 B，而 B 平均值 0.75，所以 A 繼承了它。那是「把這批資料數成一個最可能的 MDP，再解它」得到的值——沒人寫下來的那張表，被 八個回合重建出來了。</p>
+<p>兩個都不是 bug，是在回答兩個不同的問題；而會推廣的是 TD 那一個，因為它用得上「A 之後會變成 B」這件事。</p>
+<h2>步長不會自己消失</h2>
+<p>固定步長等於一直開著一扇只看得到最近的窗，所以誤差會停下來：</p>
+<pre><code>步長規則         rms@250  rms@1000  rms@4000
+constant 0.30    0.1172    0.1160    0.1082
+constant 0.10    0.1316    0.0640    0.0474
+constant 0.03    0.4120    0.0827    0.0286
+1 / n^0.7        0.0917    0.0404    0.0189</code></pre>
+<p>每個檢查點除了平均 8 次執行，還平均了前後各 100 個回合——因為單一回合的誤差雜訊大到「從三個 點讀出趨勢」讀到的其實是雜訊。大步長早期最快，然後就停住：0.30 從 250 個回合起就卡在 0.11 附近不動，而會衰減的那條繼續往下。這不是一般意義的「沒收斂」，是它收斂到一個分布而不是一個點。</p>
+<p>而這正是世界會變的時候你要的東西。這裡把每步成本在中途從 −0.04 改成 −0.40，<code>V(起點)</code> 也從 +0.7453 變成 −1.3003：</p>
+<pre><code>步長規則            改變之前    改變之後
+constant 0.10        0.0824  0.1409
+1 / n                0.0276  0.8916</code></pre>
+<p>改變之前，<code>1/n</code> 好三倍；改變之後，它差六倍。它已經決定了舊世界值多少，而 <code>1/n</code> 的意思就是 「之後不管你再說什麼我都聽不太進去了」。</p>
+<h2>回合本身弄壞方法的兩種方式</h2>
+<p><strong>時間到不等於結束了。</strong> Day 71 在報酬上量過這件事；今天它住在更新式裡。把 grid 的回合砍到 6 步，於是 34.2% 的<strong>回合</strong>被切斷：</p>
+<pre><code>處理方式                            V(起點)     rms
+no cap（完整回合）                   0.7505  0.0574
+cap 6，在切斷處 bootstrap            0.7461  0.0562
+cap 6，把切斷當成結束                0.2963  0.3498</code></pre>
+<p>（這裡的 <code>rms</code> 是每次執行的誤差再平均，跟前面每一張表同一個統計量。）</p>
+<p>在切斷處 bootstrap 幾乎不花什麼代價，因為那個回合<strong>還沒結束</strong>、後面的報酬還在。把切斷當成 終止狀態則是把後面整段丟掉——而被丟掉的正是結尾那個 +1，所以每一格都偏低：<code>V(起點)</code> 掉到 0.2963，誤差大 <strong>6.2 倍</strong>。而且沒有任何例外。</p>
+<p><strong>回合永遠不結束，會把 Monte Carlo 整個弄壞。</strong> 把策略換成每一格都往下走，最底下那一列就變成 一個出不去的封閉集合：</p>
+<pre><code>從起點走到終點的機率：0.0
+還有機會結束的格子：9 格裡 4 格（隨機起點平均 4.8% 的機率能從上面那排溜出去）
+Monte Carlo  V(起點) = -79.01     （它平均了被 2,000 步切斷的報酬）
+TD(0)        V(起點) = -35.86     （它本來就不需要回合結束）</code></pre>
+<p>Monte Carlo 在回合結束之前根本沒有目標可用，所以加上步數上限之後，它安靜地平均了一個其實是 「上限」造成的數字。TD 無所謂——它從頭到尾只需要一步——這既是它真正的優勢，也是真正的陷阱， 因為這一次連「正確答案」都不存在。</p>
+<h2>五種不會報錯的壞法</h2>
+<p><strong>拿 <code>1/n</code> 給 TD 用。</strong> 對固定分布求平均時它是對的步長，對會動的目標它是兩張表裡倒數第二差的 一格。</p>
+<p><strong>把偏差那一欄當成演算法的性質。</strong> TD(0) 的 −0.2797 是「兩百個回合」長什麼樣，不是極限。真正 永久存在的是固定步長留下的那個地板。</p>
+<p><strong>用同一個固定 alpha 去比各種 n。</strong> 越長的 backup 扛越多獎勵雜訊、要越小的步長；只用一個 alpha，量到的是 alpha。</p>
+<p><strong>把時間上限當成回合結束。</strong> 誤差 6.2 倍、方向固定，而且不報錯。</p>
+<p><strong>以為「<code>lambda = 1</code> ＋ online trace」就是 Monte Carlo。</strong> 目標確實一模一樣，但更新不穩： 70 步的回合上，5 個步長裡有 2 個發散。</p>
+<h2>真實世界裡長什麼樣</h2>
+<p>這一頁的表格式程式碼，就是後面所有東西 loss function 裡面那一段。DQN 把 <code>V[s]</code> 換成一個網路、 回歸的是同一種誤差，只是把 <code>V(s&#x27;)</code> 換成對動作取 max；PPO 的 advantage 估計是一個帶著同樣 <code>gamma * lambda</code> 衰減的 λ-return；分散式 actor-learner 架構在機器之間搬 n 步報酬，正是因為 <code>n</code> 就是「獎勵雜訊」對 「bootstrap 太舊」的那個旋鈕。</p>
+<p>而那個八回合的例子值得一直帶在身上：當兩個都合理的方法對同一批資料給出兩個不同的答案，通常 是因為它們在最小化兩個不同的東西。</p>
+<p>可以直接跑的模組、notebook，以及把這些全部動畫化的互動頁面都在 repo 裡： <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2074%20-%20monte%20carlo%20and%20td%20learning">day 74 on GitHub</a></p>
+</body>
+</html>

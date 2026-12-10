@@ -275,7 +275,7 @@ function piFrames(){
     ], .52);
     F.push({shapes:caps(sh, {cap:{zh:'評估那一步就是 Day 71 用過的線性解',
                                   en:'the evaluation step is the linear solve from Day 71'}}),
-            line:3, view:VIEW,
+            line:4, view:VIEW,
             panels:[{lbl:'round', chips:[chip((i + 1) + '/' + PI.rounds, 'idle')]},
                     {lbl:'V(start)', chips:[chip(st.v_start.toFixed(3), done ? 'ok' : 'hot')]}],
             msg:i === 0

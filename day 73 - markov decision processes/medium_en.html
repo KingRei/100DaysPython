@@ -39,7 +39,7 @@ li     { margin: .3em 0; }
 <p><strong>It is the shape of every later update.</strong> The line at the centre of today is</p>
 <pre><code>V(s) &lt;- max_a ( R(s,a) + gamma * sum_s&#x27; P(s&#x27;|s,a) V(s&#x27;) )</code></pre>
 <p>Replace the sum over <code>s&#x27;</code> by the one <code>s&#x27;</code> you actually landed on, and you can no longer assign the result - a single sample is noisy, so you <em>step towards</em> it instead:</p>
-<pre><code>V(s) &lt;- V(s) + alpha * ( r + gamma * V(s&#x27;) - V(s) )      # TD(0), tomorrow-ish</code></pre>
+<pre><code>V(s) &lt;- V(s) + alpha * ( r + gamma * V(s&#x27;) - V(s) )      # TD(0)</code></pre>
 <p>That is the same equation with two things missing: the expectation (replaced by one sample, which is what <code>alpha</code> is there to average out) and the <code>max</code> (TD(0) evaluates the policy you are following; putting the max back on the next state is Q-learning). Same line, less information.</p>
 <p>And the reason there is a rest of Part 10: that table is <code>|S| x |A| x |S|</code> numbers. Here that is 484 of them. For 19x19 Go it is more entries than there are atoms in the observable universe, so everything after today is a way of not writing it down.</p>
 <h2>The world, and what &quot;knowing the rules&quot; means</h2>
@@ -93,7 +93,8 @@ li     { margin: .3em 0; }
 <p><strong>The values took 46 sweeps to stop moving. The policy stopped changing at sweep 12.</strong> The 34 sweeps in between polished decimals that no decision depended on. If what you want is a plan rather than a valuation, stopping on &quot;V stopped moving&quot; is doing 3.8x the work - and the usual stopping rule in textbooks is exactly that.</p>
 <h2>Policy iteration: evaluate exactly, then act greedily</h2>
 <pre><code>pi = np.zeros(N, dtype=int)            # &quot;up&quot; everywhere
-work, V = 0, None
+work = 0
+V = None
 for rounds in range(1, max_rounds + 1):
     V, used = policy_evaluation(pi, gamma, slip, step_cost,
                                 sweeps=eval_sweeps,
@@ -139,7 +140,7 @@ policy iteration (exact solve)         5             5     0.7453      0.0000</c
 <h2>One number changes the plan, not just the score</h2>
 <img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2073%20-%20markov%20decision%20processes/imgs/day73_2.png">
 <p>Same grid, same slip, same algorithm. The only thing that moves is what a step costs:</p>
-<pre><code>step cost    steps/ep   ends in the trap    V(start)
+<pre><code>step cost   steps/ep   ends in the trap    V(start)
     -0.01      7.7               0.0%      +0.933
     -0.04      6.7               1.4%      +0.745
     -0.10      6.4               2.7%      +0.409
@@ -154,14 +155,14 @@ policy iteration (exact solve)         5             5     0.7453      0.0000</c
  0.99              100.0       44     +0.698   1.4%       6.7
  1.00                  -       46     +0.745   1.4%       6.7</code></pre>
 <img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2073%20-%20markov%20decision%20processes/imgs/day73_4.png">
-<p><code>1 / (1 - gamma)</code> is the horizon the discount implies, and the sweeps do grow with it - but far less than the textbook bound suggests. <code>1/(1-gamma)</code> runs 2, 10, 100, infinity down that table while the sweep count runs 32, 37, 44, 46; push gamma to 0.999 and the gamma-contraction bound predicts 27,394 sweeps while the measurement is still 46. What actually sets the sweep count on this grid is how fast the chain gets absorbed, not the discount. A smaller gamma is an impatient agent, and impatience buys risk - but notice that the trap column is not monotone. It is not a dial being turned: at 0.50 and 0.90 the policy takes the short route past the trap (2.6%, 2.7%), at 0.99 and 1.00 it takes the long way round (1.4%). Two routes swapping places.</p>
-<p>And the case that catches people: <strong>gamma = 1 with no step cost</strong>. Every policy that reaches the goal with probability 1 is worth exactly 1.0, which means the action values come out <strong>exactly tied in 7 of the 9 non-terminal squares</strong>. &quot;The optimal policy&quot; is then whatever <code>np.argmax</code> returns on a tie, and this particular tie-break yields a policy that wanders for <strong>63.7 steps</strong> before ending an episode. The 63.7 is an artifact - which is the lesson, not a flaw: with no step cost, nothing in the problem prefers a short path to a long one, so nothing in the answer does either.</p>
+<p><code>1 / (1 - gamma)</code> is the horizon the discount implies, and the sweeps do grow with it - but far less than the discount itself does. <code>1/(1-gamma)</code> runs 2, 10, 100, infinity down that table while the sweep count runs 32, 37, 44, 46; push gamma to 0.999 and the contraction argument allows for tens of thousands of sweeps while the measurement is still 46. What actually sets the sweep count on this grid is how fast the chain gets absorbed, not the discount. A smaller gamma is an impatient agent, and impatience buys risk - but notice that the trap column is not monotone. It is not a dial being turned: at 0.50 and 0.90 the policy takes the short route past the trap (2.6%, 2.7%), at 0.99 and 1.00 it takes the long way round (1.4%). Two routes swapping places.</p>
+<p>And the case that catches people: <strong>gamma = 1 with no step cost</strong>. Every policy that reaches the goal with probability 1 is worth exactly 1.0, which means the action values <strong>tie to within float noise in 7 of the 9 non-terminal squares</strong> (six of them to the last bit). &quot;The optimal policy&quot; is then whatever <code>np.argmax</code> returns on a tie, and this particular tie-break yields a policy that wanders for <strong>63.7 steps</strong> before ending an episode. The 63.7 is an artifact - which is the lesson, not a flaw: with no step cost, nothing in the problem prefers a short path to a long one, so nothing in the answer does either.</p>
 <h2>Five ways this goes wrong quietly</h2>
 <p><strong>Stopping policy iteration when the policy stops changing, with a truncated evaluation.</strong> It returns a policy that is 0.1287 behind at its worst square, and raises nothing.</p>
 <p><strong>Scoring a policy at one state.</strong> The same policy looks 0.0143 behind at the start square and 0.1287 behind where it actually matters.</p>
 <p><strong>Starting policy iteration from an improper policy.</strong> All-&quot;down&quot; makes the evaluation solve singular, and numpy returns values around 1e15 rather than an error.</p>
 <p><strong>Writing a reward function and reading only the score.</strong> At a step cost of -2.00 the optimal policy runs into the -1 on purpose 89% of the time. The agent is not broken; it is doing exactly what the numbers asked.</p>
-<p><strong>gamma = 1 with nothing to lose by waiting.</strong> 7 of the 9 squares tie exactly, so &quot;optimal&quot; is decided by <code>argmax</code>&#x27;s tie-break: 63.7 steps instead of 6.7.</p>
+<p><strong>gamma = 1 with nothing to lose by waiting.</strong> 7 of the 9 squares tie, so &quot;optimal&quot; is decided by <code>argmax</code>&#x27;s tie-break: 63.7 steps instead of 6.7.</p>
 <h2>Where this lives outside a toy</h2>
 <p>Exactly-solved MDPs still run things where the state space is small and the stakes are not: inventory and queueing policies, maintenance and replacement scheduling, option-pricing lattices. Inside reinforcement learning, a known model is what planning methods and world models are trying to rebuild, so that they can do exactly what this file does.</p>
 <p>The catch is the table. <code>|S| x |A| x |S|</code> is 484 numbers here and unwriteable almost everywhere else, which is why the next days sample instead of sweeping, and why the ones after that replace the array <code>V</code> with a function.</p>

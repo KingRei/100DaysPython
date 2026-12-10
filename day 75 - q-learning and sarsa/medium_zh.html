@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>Day 75 — Q-learning 與 SARSA：當資料是你自己犯的錯收集來的，怎麼學會行動</title>
+<style>
+body   { max-width: 46rem; margin: 3rem auto; padding: 0 1.5rem;
+         font-family: Georgia, 'Times New Roman', serif; font-size: 20px;
+         line-height: 1.7; color: #191919; background: #fff; }
+h1     { font-size: 2.1em; line-height: 1.2; margin: 0 0 .6em; }
+h2     { font-size: 1.5em; line-height: 1.3; margin: 1.8em 0 .4em; }
+h3     { font-size: 1.2em; margin: 1.5em 0 .3em; }
+p      { margin: 0 0 1.2em; }
+a      { color: #191919; }
+img    { max-width: 100%; display: block; margin: 1.6em auto; }
+pre    { background: #f2f2f2; border-radius: 4px; padding: 1em 1.2em;
+         overflow-x: auto; font-size: 15px; line-height: 1.5;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; }
+code   { background: #f2f2f2; padding: .1em .35em; border-radius: 3px;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; font-size: .85em; }
+pre code { background: none; padding: 0; font-size: inherit; }
+blockquote { border-left: 3px solid #191919; margin: 0 0 1.2em; padding-left: 1.2em;
+             font-style: italic; }
+hr     { border: none; border-top: 1px solid #ddd; margin: 2.5em 0; }
+li     { margin: .3em 0; }
+</style>
+</head>
+<body>
+<h1>Day 75 — Q-learning 與 SARSA：當資料是你自己犯的錯收集來的，怎麼學會行動</h1>
+<p>程式碼：<a href="https://github.com/KingRei/100DaysPython/tree/master/day%2075%20-%20q-learning%20and%20sarsa">day 75 on GitHub</a></p>
+<p><em>100 Days of Python - day 75</em></p>
+<p>想想你怎麼評估一條有個難開路口的通勤路線。你其實可以在評兩件不同的事。一件是「這條路線好不 好——假設我每次都開得很準」，也就是你會推薦給別人的那個版本。另一件是「這條路線對<strong>現在的我</strong> 好不好，包含我每個月總會有兩次把那個路口判斷錯」。這是兩個不一樣的數字；而如果那個路口旁邊 剛好是個路緣，這兩個數字會推薦你走兩條不同的路。</p>
+<p>這就是今天兩個演算法的全部差別，而且差在一行程式碼。它們都不只是在打分數，而是在<strong>學怎麼 行動</strong>——策略本身變成要學的東西，於是資料是由「你還在找的那個答案」收集來的。</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2075%20-%20q-learning%20and%20sarsa/imgs/day75_overview.png">
+<h2>它在強化學習裡的位置</h2>
+<p>Day 73 在規則已知時解出最佳策略；Day 74 在只有回合的情況下估一個<strong>固定</strong>策略值多少。今天是 <strong>control（控制）</strong>：一邊估一邊改，全部從經驗來，沒有模型。這是整個系列裡第一個真的「學會做 一件事」的演算法。</p>
+<p><strong>跟 Day 74 差在哪。</strong> 表格從 <code>V(s)</code> 變成 <code>Q(s, a)</code>。沒有模型的時候你問不了「哪個動作會帶我 到最好的下一格」——那需要轉移機率；所以每個動作各自留一個數字，而「行動」就是對某一列取 argmax。</p>
+<p><strong>新的麻煩。</strong> 資料的分布取決於策略、策略取決於那張表、而那張表又是用資料更新的。「評估」與 「改進」不再是分開的兩個階段，它們交錯在一起——這就是 <em>generalised policy iteration</em> 這個名字 的由來。</p>
+<p><strong>之後會在哪裡再看到。</strong> 把表換成神經網路的 Q-learning 就是 DQN；本文後半造成偏差的那個 <code>max</code> 正是 Double DQN 拆開的東西；SARSA 與 expected SARSA 則是 policy gradient 那一系所屬的 on-policy 這一邊。</p>
+<p><strong>還缺什麼。</strong> 這三條更新式沒有一條說了「要怎麼探索」。<code>eps</code>-greedy 只是一個暫代品，而 Day 72 的 bandit 演算法就是那些替代方案。</p>
+<h2>三條更新式，只差一行</h2>
+<pre><code>if rule == &#x27;sarsa&#x27;:
+    return r + gamma * q[s2, a2]            # 真的要走的那一步
+if rule == &#x27;q&#x27;:
+    return r + gamma * q[s2].max()          # 可以走的最好那一步
+if rule == &#x27;expected&#x27;:
+    return r + gamma * (policy_probs(q, s2, eps, n_actions) @ q[s2])</code></pre>
+<p><code>a2</code> 是 agent <strong>真的馬上要走</strong>的那一步，包含探索在內，所以 SARSA 學到的是「它正在跑的那個 策略」值多少——<strong>on-policy</strong>。<code>max</code> 則是可以走的最好那一步，不管實際上會不會走，所以 Q-learning 學的是「貪婪策略」值多少，而它自己在走的是別的——<strong>off-policy</strong>。</p>
+<h2>懸崖</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2075%20-%20q-learning%20and%20sarsa/imgs/day75_0.png">
+<p>4x12 的格子。左下出發、右下是終點，中間那十格是懸崖：踩進去扣 100 並把你送回起點。其他每一 步扣 1，所以最短的路就貼著懸崖邊走。</p>
+<p>同一個世界、同一份經驗、同樣的 <code>eps = 0.1</code>——兩條不同的路。Q-learning 貼著邊走，SARSA 往上挪 一列。</p>
+<pre><code>演算法            學習途中每回合收到   貪婪版本走得到終點   走得到時的步數
+sarsa                        -25.95             22 of 30             17.0
+q                            -49.27             30 of 30             13.0
+expected                     -20.90             30 of 30             15.0</code></pre>
+<p>最後一欄只平均「貪婪策略真的走得到終點」的那幾次——走不到的那幾次沒有步數可以平均，它們被記在 中間那一欄，而本文第四節講的就是那八次。</p>
+<p>前兩欄要一起讀，因為它們回答的是不同的問題。</p>
+<p><strong>學習途中</strong>，agent 是 <code>eps</code>-greedy 的，十步裡有一步是亂走的。貼著懸崖的時候亂走一步要花 100， 而 SARSA 把這件事算進去了：它每回合收到 −25.95，Q-learning 是 −49.27。</p>
+<p><strong>學完之後</strong>把探索關掉，只剩那張表有意義，這時候換 Q-learning 好：13 步的最佳路對上 SARSA 的 17 步。</p>
+<p>兩個都沒有錯。SARSA 不是為了膽小而膽小——只要 <code>eps</code> 還開著，那條邊真的比較貴；它回答的是 「這條路對我<strong>實際開起來</strong>值多少」。</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2075%20-%20q-learning%20and%20sarsa/imgs/day75_1.png">
+<h2>expected SARSA，以及 <code>eps</code> 到底在做什麼</h2>
+<p>expected SARSA 把「抽到的下一個動作」換成「對策略取平均」：</p>
+<pre><code>p = np.full(n_actions, eps / n_actions)
+best = np.flatnonzero(row == row.max())
+p[best] += (1.0 - eps) / len(best)</code></pre>
+<p>這樣就少掉一個雜訊來源，而在這個任務上它是三個裡學習途中最划算的（−20.90），同時還交出 15 步 的路線。它也讓一個恆等式變得看得見：<code>eps = 0</code> 時，對策略取平均<strong>就是</strong>取 max，所以 expected SARSA 直接變成 Q-learning——不是「差不多」，是同一套算術。模組不是去背這件事，而是量出來：五個 seed 各跑 400 回合，兩張表最大的差是 <strong>0.0</strong>；而 <code>eps = 0.1</code> 時同樣的比較是 61.07。（嚴格說它 們只是「同一套算術、浮點加總順序不同」，所以模組 assert 的是 1e-12 的上界。）</p>
+<p>把 <code>eps</code> 轉小，就看得到 off-policy 買到了什麼：</p>
+<pre><code>eps    sarsa 學習中   sarsa 貪婪走得到   步數    q 學習中   q 貪婪   步數
+0.50        -159.2              1/12    17.0     -672.2    12/12   13.0
+0.20         -39.6             10/12    17.0      -97.1    12/12   13.0
+0.10         -25.9             12/12    17.2      -52.4    12/12   13.0
+0.05         -20.3             12/12    17.0      -30.7    12/12   13.0
+0.00         -13.0             12/12    13.0      -13.0    12/12   13.0</code></pre>
+<p><strong>Q-learning 的貪婪策略在每一個 <code>eps</code> 都是那條 13 步的路。</strong> 這就是 off-policy 的意思：不管它 怎麼走，它估的都是貪婪策略。SARSA 的答案會跟著 <code>eps</code> 動，而到 <code>eps = 0</code> 時兩者重合——因為那時候 它正在跑的就是貪婪策略。</p>
+<h2><code>eps</code> 不是探索的全部</h2>
+<p>上面那個 <code>eps = 0</code> 的那一列其實很可疑：完全不探索，它們是怎麼找到終點的？</p>
+<pre><code>eps   Q 的起始值   試過的「可達」組合   貪婪報酬
+0.0          0.0          148 of 148     -13.0
+0.0        -20.0          145 of 148     -13.9
+0.0       -200.0          145 of 148     -14.4
+0.1          0.0          148 of 148     -13.0
+0.1        -20.0          148 of 148     -13.4
+0.1       -200.0          148 of 148     -13.8</code></pre>
+<p>先看分母：整張表 192 格裡只有 148 格有機會被更新——懸崖那幾格永遠不會被「站上去」（踩到就被送 回起點），終點又是終止狀態，所以真正可達的狀態只有 37 個。也就是說 <code>eps = 0</code> 時，存在的組合 幾乎每一個都被試過了。</p>
+<p>而理由不是一般講的「樂觀初始化」。這裡每個獎勵都是負的，所以任何動作的第一次 backup 大約是 <code>q0 - 1</code>——<strong>比那張表的起始值還低</strong>。於是「試過的動作」看起來一定比「沒試過的」差，<strong>不管你把 表初始化成多少</strong>，這也是為什麼 <code>-200</code> 那幾列一樣探索得很徹底。對這種表做貪婪行為本身就是探索， 紅利只是從 <code>eps</code> 搬到了初始值——在你用一次 <code>eps = 0</code> 的實驗去下任何關於 <code>eps</code>-greedy 的結論 之前，這件事值得先知道。</p>
+<h2>把探索關掉，等於換了一個策略</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2075%20-%20q-learning%20and%20sarsa/imgs/day75_2.png">
+<p>從「SARSA 估的是它正在跑的那個策略」會長出一個陷阱。用 <code>eps = 0.1</code> 學，然後像大家都會做的那樣 把探索關掉再上線：</p>
+<pre><code>演算法   上線時的 eps   走得到終點的次數   走得到時的步數
+sarsa            0.00          22 of 30             17.0
+sarsa            0.05          30 of 30             38.2
+sarsa            0.10          30 of 30             30.6
+q                0.00          30 of 30             13.0
+q                0.05          30 of 30             14.2
+q                0.10          30 of 30             15.4</code></pre>
+<p><strong>把探索拿掉，SARSA 反而變差</strong>，而且不是差一點：30 次裡有 8 次，貪婪版本根本走不到終點；而用 它學習時的那個 <code>eps</code>，30 次全部走得到。留著探索的代價是慢（30.6 步對 17 步），買到的是那 8 次 不會卡住。把每一次失敗的策略走到有格子重複為止，每一次都是同一件事——卡在某一格，而那一格的最佳動作是往外 撞格子邊界，撞完還留在原地：</p>
+<pre><code>&gt;&gt;&gt;&gt;^&gt;vv&gt;&gt;&gt;v
+^^^&gt;&gt;^&gt;&gt;&gt;&gt;&gt;v
+^^&lt;^^^^^&gt;^^v
+^^^^^^^^^^^^
+(0, 4) 那一格的 Q：[-19.337, -19.541, -19.655, -21.807]   （上、右、下、左）</code></pre>
+<p>這四個數字不是平手；「上」真的是 argmax，而且差了 0.2。在離懸崖很遠的那幾列，<code>eps</code>-greedy 的 值彼此幾乎一樣，而 SARSA 的更新式從來沒有問過「照這張表貪婪地走，走不走得到終點」。<code>eps</code> 開著 的時候這無所謂——亂走一步就出來了；關掉就是死路。</p>
+<p>Q-learning 沒有這個問題：它估的那個策略<strong>就是</strong>貪婪策略，所以 30 次全部走得到，而上線時加上 探索只會讓它變慢。</p>
+<h2>一堆有雜訊的估計取 max，取到的是雜訊</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2075%20-%20q-learning%20and%20sarsa/imgs/day75_3.png">
+<p>兩個狀態。從 A 往右直接結束、拿 0；往左會到 B，而 B 的十個動作每一個都會結束回合並給一個抽自 <code>N(-0.1, 1)</code> 的獎勵。往左平均值 −0.1，所以正確答案是往右。</p>
+<pre><code>學習者                 left@10   left@50   left@100   left@300   最後的 Q(A, left)
+Q-learning               0.905     0.835      0.400      0.130            -0.0302
+double Q-learning        0.455     0.155      0.095      0.070            -0.0392
+eps-greedy 地板          0.050     0.050      0.050      0.050</code></pre>
+<p>第 10 回合時，90.5% 的 Q-learning 執行選了錯的那邊——純亂猜是 50%。沒有任何地方寫錯：<code>max</code> 做的 就是它字面上的事，只是作用在十個各自偏了一點點的數字上，而「十個隨機誤差裡最大的那個」穩定地 是正的。</p>
+<p>double Q-learning 的修法是：不讓同一張表同時負責「挑」與「評」。</p>
+<pre><code>if rng.random() &lt; 0.5:
+    nxt = 0.0 if done else q2[s2, int(q1[s2].argmax())]
+    q1[s, a] += alpha * (r + gamma * nxt - q1[s, a])
+else:
+    nxt = 0.0 if done else q1[s2, int(q2[s2].argmax())]
+    q2[s, a] += alpha * (r + gamma * nxt - q2[s, a])</code></pre>
+<p>一張表挑動作、另一張表說它值多少，於是<strong>讓某個動作看起來最好的那個雜訊，不會同時決定它的值</strong>： 第 10 回合 45.5%、第 50 回合降到 15.5%。到第 300 回合 double Q 是 7.0%，接近 <code>eps</code>-greedy 自己 造成的 5% 地板，而原版還在 13.0%——而且兩邊最後的 <code>Q(A, left)</code> 分別停在 −0.03 與 −0.04、真值是 −0.1，所以<strong>傷害發生在「哪個動作被選走」，遠早於那些數字收斂</strong>。</p>
+<h2>走回 Day 73 的那張格子</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2075%20-%20q-learning%20and%20sarsa/imgs/day75_4.png">
+<p>Day 73 那張會打滑的 3x4 格子，只是這次規則被藏起來了——學習者只能呼叫 <code>step()</code>。</p>
+<pre><code>回合數    跟最佳動作一致    最大 V 誤差      同一份研究、固定步長 0.10
+   100              76%          0.540                 67%,  0.614
+   500              81%          0.383                 71%,  0.328
+ 2,000              88%          0.245                 88%,  0.177
+10,000              97%          0.102                 97%,  0.123</code></pre>
+<p>前兩欄用的是會衰減的步長（<code>1/n^0.7</code>），最後一欄是同一份研究改用固定的 0.10：衰減的那條在早期 策略一致率上領先，到 2,000 回合兩者打平，而最大 V 誤差那一欄在這個預算下分不出高下。</p>
+<p>Day 73 用 46 次 value iteration 掃描（或五次精確解）就得到 <code>V(start) = 0.7453</code>。這裡是把同一個 答案從回合裡重建出來，而且要幾千個回合。這個代價正是這一部分後面還有那麼多天的原因：今天之後的每一個演算法，都是在 想辦法從每個回合裡榨出更多，或者乾脆不要那麼多回合。</p>
+<h2>四個不會報錯的壞法</h2>
+<p><strong>把 on-policy 學到的東西用貪婪的方式上線。</strong> SARSA 的表是「會探索的那個策略」的值；它的貪婪 版本可能含有一格永遠出不去。這裡是 30 次裡 8 次。</p>
+<p><strong>相信一堆估計取 max 的結果。</strong> 在一個只有兩個狀態的問題裡，第 10 回合有 90.5% 選錯，而程式 沒有任何一行是錯的。</p>
+<p><strong>把 <code>eps</code> 當成探索的全部。</strong> 獎勵全是負的時候，<code>eps = 0</code> 也會把每一個可達的組合試過一遍， 而且跟表初始化成多少無關。</p>
+<p><strong>從終止狀態 bootstrap。</strong> 它沒有未來，所以那一列不可以被讀；模組 assert 了 <code>done</code> 為真時兩種 目標都塌成單純的 <code>r</code>——忘了這件事，每一個會結束的回合都會繼承你當初初始化的那個值。</p>
+<h2>真實世界裡長什麼樣</h2>
+<p>這篇文章裡 on-policy／off-policy 的分野，決定的是「一個系統可以拿什麼資料來學」。off-policy 的意思是你可以從別人收集的資料學：線上日誌、replay buffer、舊版本的策略。on-policy 的意思是 資料必須來自你現在正在改的那個策略，太舊的要丟掉或修正。</p>
+<p>而 SARSA 那個結果，很值得帶著去看你真的要上線的系統：如果你的 agent 在線上也會探索，那個看起來 保守的路線可能才是正確答案，而不是膽小；如果它在線上不探索，那你已經換掉了你評估過的那個策略。</p>
+<p>可以直接跑的模組、notebook，以及把這些全部動畫化的互動頁面都在 repo 裡： <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2075%20-%20q-learning%20and%20sarsa">day 75 on GitHub</a></p>
+</body>
+</html>

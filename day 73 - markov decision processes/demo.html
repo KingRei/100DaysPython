@@ -346,7 +346,7 @@ function backupFrames(){
                    {anchor:'start', c:COL.orangeL, fs:.27}));
     F.push({shapes:caps(sh, {cap:{zh:'格子裡的數字是收斂後的 V*',
                                   en:'the numbers in the grid are the converged V*'}}),
-            line:k === 0 ? 0 : 9, view:VIEW,
+            line:k === 0 ? 0 : 10, view:VIEW,
             panels:[{lbl:'state', chips:[chip('(' + B.state + ')', 'hot')]},
                     {lbl:'action', chips:[chip(B.action, 'ok')]}],
             msg:k === 0
@@ -392,7 +392,7 @@ function viFrames(){
     ], .54);
     F.push({shapes:caps(sh, {cap:{zh:'箭頭是「照目前的 V 貪婪挑」的策略，不是另外存的東西',
                                   en:'the arrows are just argmax over the current V - no policy is stored'}}),
-            line:1, view:VIEW,
+            line:k === SWEEPS ? 6 : 1, view:VIEW,
             panels:[{lbl:'sweep', chips:[chip(String(h.sweep), 'idle')]},
                     {lbl:'policy', chips:[chip(same ? 'final' : 'moving', same ? 'ok' : 'bad')]}],
             msg:k === SWEEPS
@@ -407,7 +407,8 @@ function viFrames(){
 /* ================================================= tab 3: policy iteration */
 const CODE_PI = [
   'pi = np.zeros(N, dtype=int)',
-  'work, V = 0, None',
+  'work = 0',
+  'V = None',
   'for rounds in range(1, max_rounds + 1):',
   '    V, used = policy_evaluation(pi, gamma, slip, step_cost,',
   '                                sweeps=eval_sweeps,',
@@ -435,7 +436,7 @@ function piFrames(){
     ], .52);
     F.push({shapes:caps(sh, {cap:{zh:'評估那一步就是 Day 71 用過的線性解',
                                   en:'the evaluation step is the linear solve from Day 71'}}),
-            line:3, view:VIEW,
+            line:4, view:VIEW,
             panels:[{lbl:'round', chips:[chip((i + 1) + '/' + PI.rounds, 'idle')]},
                     {lbl:'V(start)', chips:[chip(st.v_start.toFixed(3), done ? 'ok' : 'hot')]}],
             msg:i === 0
@@ -493,7 +494,7 @@ function truncFrames(){
     const bad = METHODS.filter(r => r.worst_gap > 1e-9)[0];
     F.push({shapes:caps(sh, {cap:{zh:'一次 sweep＝value iteration，精確解＝policy iteration，中間都叫 modified PI',
                                   en:'one sweep is value iteration, an exact solve is policy iteration, in between is modified PI'}}),
-            line:0, view:VIEW,
+            line:k === 0 ? 0 : 5, view:VIEW,
             panels:[{lbl:'cheapest', chips:[chip(String(Math.min.apply(null, METHODS.map(r => r.evaluations))), 'idle')]},
                     {lbl:'best start', chips:[chip(best.toFixed(4), 'ok')]}],
             msg:k === 0
@@ -532,7 +533,7 @@ function costFrames(){
     ], .52);
     F.push({shapes:caps(sh, {cap:{zh:'同一張地圖、同一個打滑機率、同一個演算法',
                                   en:'same map, same slip, same algorithm'}}),
-            line:4, view:VIEW,
+            line:5, view:VIEW,
             panels:[{lbl:'step cost', chips:[chip(r.step_cost.toFixed(2), 'hot')]},
                     {lbl:'trap', chips:[chip((100 * r.p_trap).toFixed(1) + '%',
                                              r.p_trap > 0.5 ? 'bad' : 'ok')]}],
@@ -581,14 +582,14 @@ function gammaFrames(){
     });
     F.push({shapes:caps(sh, {cap:{zh:'1/(1−γ) 就是這個折扣隱含的視野長度',
                                   en:'1 / (1 - gamma) is the horizon the discount implies'}}),
-            line:3, view:VIEW,
+            line:k === 0 ? 3 : 5, view:VIEW,
             panels:[{lbl:'gamma 0.5', chips:[chip(GAMMAS[0].sweeps + ' sweeps', 'idle')]},
                     {lbl:'gamma 1.0', chips:[chip(GAMMAS[GAMMAS.length - 1].sweeps + ' sweeps', 'ok')]}],
             msg:k === 0
-              ? {zh:'γ 越接近 1，agent 願意在意的未來就越長（1/(1−γ)：0.9 大約十步、0.99 大約一百步），而掃描次數也跟著變多（' + GAMMAS[0].sweeps + ' → ' + GAMMAS[GAMMAS.length - 1].sweeps + '），因為資訊要走更遠才會安定。',
-                 en:'The closer gamma is to 1, the further ahead the agent is willing to care - 1/(1-gamma) is about ten steps at 0.9 and a hundred at 0.99 - and the sweeps grow with it (' + GAMMAS[0].sweeps + ' to ' + GAMMAS[GAMMAS.length - 1].sweeps + '), because information has to walk further before anything settles.'}
-              : {zh:'γ 小也就是**沒耐心**，而沒耐心會換成風險：γ=' + GAMMAS[0].gamma + ' 與 ' + GAMMAS[1].gamma + ' 時策略走陷阱旁邊那條近路（' + (100 * GAMMAS[0].p_trap).toFixed(1) + '%、' + (100 * GAMMAS[1].p_trap).toFixed(1) + '%），γ=' + GAMMAS[2].gamma + ' 與 1.0 時換成遠的那條（' + (100 * GAMMAS[3].p_trap).toFixed(1) + '%）——是兩條路線在換，不是一個連續的旋鈕。最容易中的則是 **γ=1 又沒有每步成本**：那時候動作的值在 ' + DAWDLE.tied_states + '/' + DAWDLE.live_states + ' 個格子上**完全相等**，所謂「最佳策略」其實是 argmax 的 tie-break 決定的，而這次的 tie-break 給出一個要走 **' + DAWDLE.steps.toFixed(1) + ' 步**的策略。',
-                 en:'A small gamma is an impatient agent, and impatience buys risk: at gamma=' + GAMMAS[0].gamma + ' and ' + GAMMAS[1].gamma + ' the policy takes the short route past the trap (' + (100 * GAMMAS[0].p_trap).toFixed(1) + '% and ' + (100 * GAMMAS[1].p_trap).toFixed(1) + '%), while at ' + GAMMAS[2].gamma + ' and 1.0 it takes the long one (' + (100 * GAMMAS[3].p_trap).toFixed(1) + '%) - two routes swapping, not a dial. The classic mistake is **gamma=1 with no step cost**: the action values are then **exactly tied** in ' + DAWDLE.tied_states + ' of ' + DAWDLE.live_states + ' squares, so "the optimal policy" is whatever argmax\'s tie-break happens to return - here one that takes **' + DAWDLE.steps.toFixed(1) + ' steps**.'}});
+              ? {zh:'γ 越接近 1，agent 願意在意的未來就越長（1/(1−γ)：0.9 大約十步、0.99 大約一百步），掃描次數也跟著變多（' + GAMMAS[0].sweeps + ' → ' + GAMMAS[GAMMAS.length - 1].sweeps + '）——但遠比折扣本身溫和：把 γ 推到 0.999，1/(1−γ) 是一千，掃描次數還是 46。真正決定要掃幾次的是這條鏈被吸收得多快。',
+                 en:'The closer gamma is to 1, the further ahead the agent is willing to care - 1/(1-gamma) is about ten steps at 0.9 and a hundred at 0.99 - and the sweeps grow with it (' + GAMMAS[0].sweeps + ' to ' + GAMMAS[GAMMAS.length - 1].sweeps + '), but far more gently than the discount does: push gamma to 0.999 and 1/(1-gamma) is a thousand while the sweep count is still 46. What sets the count here is how fast the chain gets absorbed.'}
+              : {zh:'γ 小也就是**沒耐心**，而沒耐心會換成風險：γ=' + GAMMAS[0].gamma + ' 與 ' + GAMMAS[1].gamma + ' 時策略走陷阱旁邊那條近路（' + (100 * GAMMAS[0].p_trap).toFixed(1) + '%、' + (100 * GAMMAS[1].p_trap).toFixed(1) + '%），γ=' + GAMMAS[2].gamma + ' 與 1.0 時換成遠的那條（' + (100 * GAMMAS[3].p_trap).toFixed(1) + '%）——是兩條路線在換，不是一個連續的旋鈕。最容易中的則是 **γ=1 又沒有每步成本**：那時候動作的值在 ' + DAWDLE.tied_states + '/' + DAWDLE.live_states + ' 個非終止格上**只剩浮點雜訊的差距**，所謂「最佳策略」其實是 argmax 的 tie-break 決定的，而這次的 tie-break 給出一個要走 **' + DAWDLE.steps.toFixed(1) + ' 步**的策略。',
+                 en:'A small gamma is an impatient agent, and impatience buys risk: at gamma=' + GAMMAS[0].gamma + ' and ' + GAMMAS[1].gamma + ' the policy takes the short route past the trap (' + (100 * GAMMAS[0].p_trap).toFixed(1) + '% and ' + (100 * GAMMAS[1].p_trap).toFixed(1) + '%), while at ' + GAMMAS[2].gamma + ' and 1.0 it takes the long one (' + (100 * GAMMAS[3].p_trap).toFixed(1) + '%) - two routes swapping, not a dial. The classic mistake is **gamma=1 with no step cost**: the action values then **tie to within float noise** in ' + DAWDLE.tied_states + ' of ' + DAWDLE.live_states + ' non-terminal squares, so "the optimal policy" is whatever argmax\'s tie-break happens to return - here one that takes **' + DAWDLE.steps.toFixed(1) + ' steps**.'}});
   });
   return F.list;
 }
@@ -634,10 +635,10 @@ const DAY_META = {
      legend:[['#ff9736', {zh:'目前的最佳策略', en:'the optimal policy here'}],
              ['#ff5c5c', {zh:'-1 陷阱', en:'the -1'}]]},
     {id:'gamma', label:{zh:'折扣與期限', en:'the discount'},
-     stage:{zh:'γ 決定願意看多遠，也決定要掃幾次', en:'gamma sets the horizon, and the work'},
+     stage:{zh:'γ 決定願意看多遠，吸收速度決定要掃幾次', en:'gamma sets the horizon, absorption sets the work'},
      view:VIEW, code:CODE_GAMMA, build:gammaFrames,
-     idea:{zh:'1/(1−γ) 是隱含的視野；γ 小的時候策略改走陷阱旁邊的近路。而 γ=1 又沒有每步成本時，' + DAWDLE.tied_states + '/' + DAWDLE.live_states + ' 個格子的動作值完全相等，「最佳」是 tie-break 決定的（' + DAWDLE.steps.toFixed(1) + ' 步）。',
-           en:'1/(1-gamma) is the implied horizon, and a small gamma switches the policy onto the short route past the trap. With gamma=1 and no step cost the actions tie exactly in ' + DAWDLE.tied_states + ' of ' + DAWDLE.live_states + ' squares, so "optimal" is decided by the tie-break (' + DAWDLE.steps.toFixed(1) + ' steps).'},
+     idea:{zh:'1/(1−γ) 是隱含的視野；γ 小的時候策略改走陷阱旁邊的近路。而 γ=1 又沒有每步成本時，' + DAWDLE.tied_states + '/' + DAWDLE.live_states + ' 個非終止格的動作值只差浮點雜訊，「最佳」是 tie-break 決定的（' + DAWDLE.steps.toFixed(1) + ' 步）。',
+           en:'1/(1-gamma) is the implied horizon, and a small gamma switches the policy onto the short route past the trap. With gamma=1 and no step cost the actions tie to within float noise in ' + DAWDLE.tied_states + ' of ' + DAWDLE.live_states + ' non-terminal squares, so "optimal" is decided by the tie-break (' + DAWDLE.steps.toFixed(1) + ' steps).'},
      legend:[['#3fe0dd', {zh:'掃描次數', en:'sweeps to converge'}],
              ['#ff9736', {zh:'折扣', en:'the discount'}]]}
   ]
