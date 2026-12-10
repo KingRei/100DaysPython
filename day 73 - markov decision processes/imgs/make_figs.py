@@ -51,55 +51,164 @@ def grid(ax, x0, y0, pi=None, V=None, cell=CELL, fs=11):
 
 
 def overview():
-    """The algorithm at a glance: one backup, and who applies it how."""
-    fig, ax = canvas(12.6, 7.0, xlim=(0, 12.6), ylim=(0.35, 7.4))
-    text(ax, 6.3, 7.05, 'one backup equation, and three ways to turn it into '
-         'a plan', size=14)
+    """The whole day in one picture: how a state becomes the next one, and
+    how that single rule turns into a plan."""
+    fig, ax = canvas(13.0, 13.1, xlim=(0, 13.0), ylim=(0.10, 13.35))
+    text(ax, 6.5, 13.05, 'how one state becomes the next, and how that single '
+         'rule becomes a plan', size=14.5)
 
-    # ---- the backup itself
-    box(ax, 0.55, 5.25, 11.5, 1.05, label=None, fill=NAVY, edge=AMBER, lw=1.8)
-    text(ax, 6.3, 5.98, 'V(s)  <-  max over a of  [  R(s, a)  +  gamma * sum '
-         'over s\' of P(s\'|s, a) V(s\')  ]', size=12.5, color=AMBER,
-         glowing=False)
-    text(ax, 6.3, 5.57, 'what this move pays now, plus what the square it '
-         'lands on is worth later', size=10.5, color=GREY_L, glowing=False)
+    def band(y, n, label):
+        text(ax, 0.42, y, '%d' % n, size=13, color=AMBER, ha='left')
+        text(ax, 0.95, y, label, size=12, color=AMBER, ha='left',
+             glowing=False)
 
-    text(ax, 2.2, 5.00, 'the rules are a table', size=11, color=TEAL_L,
+    # ================================================= 1. the loop
+    band(12.50, 1, 'the loop: one step of a Markov decision process')
+    chain = [(0.55, 2.00, 'state', 's', TEAL_L),
+             (3.05, 2.60, 'the policy picks', 'a = pi(s)', TEAL_L),
+             (6.25, 2.50, 'the slippery floor', "P(s' | s, a)", AMBER),
+             (9.35, 3.10, 'what comes back', "R(s, a)  and  s'", CYAN)]
+    for x, w, top, bottom, col in chain:
+        box(ax, x, 11.35, w, 0.85, label=None, fill=NAVY, edge=col, lw=1.6)
+        text(ax, x + w / 2, 11.98, top, size=9.6, color=GREY_L, glowing=False)
+        text(ax, x + w / 2, 11.63, bottom, size=11.5, color=col, glowing=False)
+    for i in range(3):
+        arrow(ax, (chain[i][0] + chain[i][1] + 0.05, 11.77),
+              (chain[i + 1][0] - 0.05, 11.77), color=TEAL, lw=1.6)
+    # the feedback edge, routed underneath so it crosses nothing
+    arrow(ax, (10.90, 11.32), (10.90, 11.00), color=TEAL, lw=1.6, style='-',
+          shrinkA=0, shrinkB=0)
+    arrow(ax, (10.90, 11.00), (1.55, 11.00), color=TEAL, lw=1.6, style='-',
+          shrinkA=0, shrinkB=0)
+    arrow(ax, (1.55, 11.00), (1.55, 11.32), color=TEAL, lw=1.6, shrinkA=0,
+          shrinkB=0)
+    text(ax, 6.3, 10.72, "s' becomes the next s, and round again, until a "
+         'terminal square ends the episode', size=10, color=GREY_L,
          glowing=False)
-    text(ax, 2.2, 4.70, 'P[s, a, s\'] and R[s, a] - no sampling anywhere',
-         size=9.8, color=GREY_L, glowing=False)
-    text(ax, 9.3, 5.00, 'the answer is exact', size=11, color=CYAN,
+    text(ax, 6.3, 10.38, 'the Markov part: where you land depends on this '
+         'square and this action only - never on how you got here',
+         size=10.5, color=TEAL_L, glowing=False)
+
+    # ================================================= 2. the transition
+    band(9.90, 2, 'the transition, on the actual world')
+    cell, gx, gy = 1.00, 1.00, 6.55
+    grid(ax, gx, gy, cell=cell, fs=10)
+    src = M.START
+    sx = gx + src[1] * cell + cell / 2
+    sy = gy + (M.ROWS - 1 - src[0]) * cell + cell / 2
+    box(ax, gx + src[1] * cell, gy + (M.ROWS - 1 - src[0]) * cell, cell, cell,
+        label=None, fill='none', edge=AMBER, lw=2.6)
+    for (nxt, prob) in M.transition(src, 0):
+        pct = '%d%%' % round(100 * prob)
+        if nxt == src:                  # the slip into the edge: you stay put
+            arrow(ax, (sx - 0.18, sy), (sx - cell / 2 - 0.30, sy), color=RED,
+                  lw=1.6, shrinkA=0, shrinkB=2)
+            cross(ax, sx - cell / 2 - 0.46, sy, r=0.13, color=RED)
+            text(ax, sx - cell / 2 - 0.46, sy - 0.34, pct, size=9.4,
+                 color=RED, glowing=False)
+            continue
+        nx = gx + nxt[1] * cell + cell / 2
+        ny = gy + (M.ROWS - 1 - nxt[0]) * cell + cell / 2
+        col = AMBER if prob > 0.5 else TEAL
+        arrow(ax, (sx, sy), (nx, ny), color=col, lw=2.0, shrinkA=16,
+              shrinkB=16)
+        # the label goes inside the square the arrow points at, which is
+        # empty and a whole cell wide - anywhere nearer the arrow straddles
+        # a border and becomes unreadable
+        text(ax, nx, ny + 0.28, pct, size=9.8, color=col, glowing=False)
+    text(ax, 3.60, gy - 0.44, 'standing here, choosing "up": %d%% up, '
+         '%d%% right, %d%% into the left edge'
+         % (round(100 * (1 - M.SLIP)), round(50 * M.SLIP), round(50 * M.SLIP)),
+         size=10, color=AMBER, glowing=False)
+    text(ax, 3.60, gy - 0.80, 'into the edge means you stay where you '
+         'were - the step still costs you', size=9.8, color=GREY_L,
          glowing=False)
-    text(ax, 9.3, 4.70, 'V*(start) = %.4f, %.1f steps, %.1f%% into the trap'
+
+    tx = 5.55
+    text(ax, tx, 9.52, 'what the table actually says', size=11.5,
+         color=TEAL_L, ha='left', glowing=False)
+    rows = [("P[s, a, s'] - %d%% where you meant to go, %d%% to each side"
+             % (round(100 * (1 - M.SLIP)), round(50 * M.SLIP)), TEAL),
+            ('a move into a wall or off the edge leaves you where you were',
+             TEAL),
+            ('R - %+.2f every step, %+.0f in the goal, %+.0f in the trap'
+             % (M.STEP_COST, M.GOAL_REWARD, M.TRAP_REWARD), TEAL),
+            ('gamma = %.0f - episodes end, so later is worth the same as now'
+             % M.GAMMA, TEAL),
+            ('nothing is sampled: both arrays are handed to you', AMBER)]
+    for i, (line, col) in enumerate(rows):
+        y = 9.05 - i * 0.40
+        text(ax, tx, y, '-', size=10, color=col, ha='left', glowing=False)
+        text(ax, tx + 0.26, y, line, size=10.2, color=col, ha='left',
+             glowing=False)
+    box(ax, tx - 0.05, 6.45, 7.25, 0.72, label=None, fill=NAVY, edge=AMBER,
+        lw=1.8)
+    text(ax, tx + 3.55, 6.81, "V(s)  <-  max over a of  [ R(s, a)  +  gamma * "
+         "sum over s' of P(s'|s, a) V(s') ]", size=10.8, color=AMBER,
+         glowing=False)
+
+    # ================================================= 3. the two plans
+    band(5.42, 3, 'turning that one line into a plan')
+
+    def flow(x0, w, col, title, steps, decision, exit_label, measured):
+        text(ax, x0 + w / 2, 4.98, title, size=11.5, color=col, glowing=False)
+        tops = []
+        y = 4.10
+        for i, st in enumerate(steps):
+            box(ax, x0, y, w, 0.56, label=None, fill=NAVY, edge=col, lw=1.4)
+            text(ax, x0 + w / 2, y + 0.28, st, size=9.8, color=col,
+                 glowing=False)
+            tops.append(y)
+            arrow(ax, (x0 + w / 2, y - 0.02), (x0 + w / 2, y - 0.22),
+                  color=col, lw=1.4)
+            y -= 0.80
+        box(ax, x0 + 0.50, y, w - 1.00, 0.56, label=None, fill=NAVY,
+            edge=AMBER, lw=1.6)
+        text(ax, x0 + w / 2, y + 0.28, decision, size=9.8, color=AMBER,
+             glowing=False)
+        # "yes" loops back to the step that repeats (the second box)
+        back = tops[1] if len(tops) > 1 else tops[0]
+        arrow(ax, (x0 + 0.48, y + 0.28), (x0 - 0.32, y + 0.28), color=col,
+              lw=1.4, style='-', shrinkA=2, shrinkB=0)
+        arrow(ax, (x0 - 0.32, y + 0.28), (x0 - 0.32, back + 0.28), color=col,
+              lw=1.4, style='-', shrinkA=0, shrinkB=0)
+        arrow(ax, (x0 - 0.32, back + 0.28), (x0 - 0.02, back + 0.28),
+              color=col, lw=1.4, shrinkA=0)
+        text(ax, x0 - 0.46, (y + back) / 2 + 0.28, 'yes', size=9.4, color=col,
+             ha='right', glowing=False)
+        arrow(ax, (x0 + w / 2, y - 0.02), (x0 + w / 2, y - 0.44), color=col,
+              lw=1.4)
+        text(ax, x0 + w / 2 + 0.18, y - 0.23, exit_label, size=9.4,
+             color=AMBER, ha='left', glowing=False)
+        text(ax, x0 + w / 2, y - 0.68, measured, size=10.2, color=col,
+             glowing=False)
+
+    flow(1.35, 4.60, TEAL_L, 'value iteration - apply the line everywhere',
+         ['V = 0 everywhere',
+          "sweep every square: V(s) <- max_a [ ... ]"],
+         'still moving more than the tolerance?',
+         'no -> pi = greedy(V)',
+         '%d sweeps - but the policy was final after %d'
+         % (CONV['sweeps'], CONV['policy_stable_at']))
+
+    flow(7.25, 4.60, CYAN, 'policy iteration - solve, then act greedily',
+         ['pi = any policy at all (here: all "%s")' % M.ANAMES[0],
+          'evaluate: solve (I - gamma P_pi) V = R_pi',
+          'improve: pi <- greedy(V)'],
+         'did any square change its action?',
+         'no -> done, exactly optimal',
+         '%d rounds, %d exact solves'
+         % (METHODS[-1]['rounds'], METHODS[-1]['evaluations']))
+
+    text(ax, 6.5, 0.72, 'modified policy iteration is the right-hand loop with '
+         'the solve replaced by k sweeps: k=1 stops after %d rounds on a '
+         'policy %.4f worse at its worst square'
+         % (METHODS[1]['rounds'], METHODS[1]['worst_gap']), size=10,
+         color=RED, glowing=False)
+    text(ax, 6.5, 0.32, 'with the rules in hand the answer is exact: '
+         'V*(start) = %.4f, %.1f steps, %.1f%% of walks end in the trap'
          % (V_STAR[M.SID[M.START]], OUT['steps'], 100 * OUT['p_trap']),
-         size=9.8, color=GREY_L, glowing=False)
-
-    # ---- the three ways
-    ways = [('value iteration',
-             'apply it to every square, over and over',
-             '%d sweeps - and the policy was final after %d'
-             % (CONV['sweeps'], CONV['policy_stable_at']), TEAL_L),
-            ('policy iteration',
-             'solve for the current policy exactly, then act greedily',
-             '%d rounds, %d linear solves, exact'
-             % (METHODS[-1]['rounds'], METHODS[-1]['evaluations']), CYAN),
-            ('modified policy iteration',
-             'the same, but only k sweeps instead of a solve',
-             'k=1 stops after %d rounds on a policy that is %.4f worse at its '
-             'worst square' % (METHODS[1]['rounds'], METHODS[1]['worst_gap']),
-             RED)]
-    for i, (name, how, measured, col) in enumerate(ways):
-        y = 3.55 - i * 0.95
-        box(ax, 0.55, y, 11.5, 0.80, label=None, fill=NAVY, edge=col, lw=1.4)
-        text(ax, 0.80, y + 0.52, name, size=11.5, color=col, ha='left',
-             glowing=False)
-        text(ax, 3.55, y + 0.52, how, size=10, color=GREY_L, ha='left',
-             glowing=False)
-        text(ax, 0.80, y + 0.20, measured, size=10, color=col, ha='left',
-             glowing=False)
-    text(ax, 6.3, 0.55, 'with the rules in hand the best plan is linear '
-         'algebra; everything harder comes from not having them',
-         size=12, color=CYAN)
+         size=11.5, color=CYAN)
     save(fig, os.path.join(HERE, 'day73_overview.png'))
 
 

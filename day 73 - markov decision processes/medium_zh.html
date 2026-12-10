@@ -32,6 +32,7 @@ li     { margin: .3em 0; }
 <p>結冰的路面上走回家。近的那條沿著一段石階的上緣走，遠的那條多花兩分鐘。你對自己的腳步沒有 十足把握——大部分時候踩到你想踩的地方，偶爾不是——而你會在不特別思考的情況下做出取捨：繞路 要付多少、摔下去有多慘、滑一下的機率有多大。</p>
 <p>今天要做的，是把這個答案<strong>算出來</strong>而不是用感覺的，而且是在一個小到可以算出精確答案的世界 上。</p>
 <img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2073%20-%20markov%20decision%20processes/imgs/day73_overview.png">
+<p>上面那張圖就是今天的全部：一個 Markov decision process 跑的那個迴圈、轉移規則在這張格子上 實際做了什麼，以及那一行 backup 怎麼變成一個計畫的兩條路。</p>
 <h2>它在強化學習裡的位置</h2>
 <p><strong>Markov decision process</strong> 是整個強化學習書寫用的那個框架：一組狀態、一組動作、一條轉移 規則 <code>P(s&#x27; | s, a)</code>、一個獎勵 <code>R(s, a)</code>，加上一個折扣 <code>gamma</code>。Markov 這個字是一個承諾——你 會落到哪裡只取決於你現在站的格子和你選的動作，<strong>跟你是怎麼走到這裡的無關</strong>。Day 71 的環境 介面是一個你只能戳的 MDP；Day 72 的 bandit 則是一個只有一個狀態的 MDP。</p>
 <p>今天跟後面每一天的差別只有一個：<strong>規則是直接以表格的形式交給你的</strong>。手上有 <code>P</code> 跟 <code>R</code> 的 時候，找最佳策略是線性代數——沒有探索、沒有抽樣、沒有學習率。所以這一天有兩個任務：</p>
