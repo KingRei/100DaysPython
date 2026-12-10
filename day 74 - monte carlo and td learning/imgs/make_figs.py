@@ -28,6 +28,132 @@ def best_cell(rows, key):
     return min(r[key] for r in rows)
 
 
+def algorithm():
+    """The algorithm itself: what the learner is handed, the two control
+    flows it can run over the same episodes, and the knob between them."""
+    fig, ax = canvas(13.0, 12.0, xlim=(0, 13.0), ylim=(0.15, 12.35))
+    text(ax, 6.5, 12.25, 'what the learner is handed, and the two ways it '
+         'turns an episode into a number', size=14.5)
+
+    def band(y, n, label):
+        text(ax, 0.42, y, '%d' % n, size=13, color=AMBER, ha='left')
+        text(ax, 0.95, y, label, size=12, color=AMBER, ha='left',
+             glowing=False)
+
+    # ================================================= 1. the setting
+    band(11.70, 1, 'the setting: a fixed policy in, one number per state out')
+    chain = [(0.55, 2.45, 'you are given', 'a fixed policy  pi', TEAL_L),
+             (3.35, 2.85, 'the rules are hidden', 'you may only step()',
+              AMBER),
+             (6.65, 3.05, 'what comes out', "s0, r1, s1, ... , sT", TEAL_L),
+             (10.05, 2.40, 'what you want', 'V(s)', CYAN)]
+    for x, w, top, bottom, col in chain:
+        box(ax, x, 10.60, w, 0.85, label=None, fill=NAVY, edge=col, lw=1.6)
+        text(ax, x + w / 2, 11.23, top, size=9.6, color=GREY_L, glowing=False)
+        text(ax, x + w / 2, 10.88, bottom, size=11.5, color=col,
+             glowing=False)
+    for i in range(3):
+        arrow(ax, (chain[i][0] + chain[i][1] + 0.05, 11.02),
+              (chain[i + 1][0] - 0.05, 11.02), color=TEAL, lw=1.6)
+    arrow(ax, (11.25, 10.57), (11.25, 10.25), color=TEAL, lw=1.6, style='-',
+          shrinkA=0, shrinkB=0)
+    arrow(ax, (11.25, 10.25), (1.78, 10.25), color=TEAL, lw=1.6, style='-',
+          shrinkA=0, shrinkB=0)
+    arrow(ax, (1.78, 10.25), (1.78, 10.57), color=TEAL, lw=1.6, shrinkA=0,
+          shrinkB=0)
+    text(ax, 6.4, 9.97, 'another episode, and another - they average %.2f '
+         'steps on the grid and %.0f on the walk'
+         % (T.GRID.mean_episode_length(), T.WALK.mean_episode_length()),
+         size=10, color=GREY_L, glowing=False)
+    text(ax, 6.4, 9.63, 'this is prediction, not control: pi never changes, '
+         'and the only question is what it is worth', size=10.5, color=TEAL_L,
+         glowing=False)
+
+    # ================================================= 2. the two loops
+    band(9.05, 2, 'two control flows over exactly the same episodes')
+
+    def flow(x0, w, col, title, steps, decision, loop_label, exit_label,
+             notes):
+        text(ax, x0 + w / 2, 8.60, title, size=11.5, color=col, glowing=False)
+        tops = []
+        y = 7.90
+        for st in steps:
+            box(ax, x0, y, w, 0.56, label=None, fill=NAVY, edge=col, lw=1.4)
+            text(ax, x0 + w / 2, y + 0.28, st, size=9.6, color=col,
+                 glowing=False)
+            tops.append(y)
+            arrow(ax, (x0 + w / 2, y - 0.02), (x0 + w / 2, y - 0.22),
+                  color=col, lw=1.4)
+            y -= 0.78
+        box(ax, x0 + 0.50, y, w - 1.00, 0.56, label=None, fill=NAVY,
+            edge=AMBER, lw=1.6)
+        text(ax, x0 + w / 2, y + 0.28, decision, size=9.6, color=AMBER,
+             glowing=False)
+        back = tops[1]
+        arrow(ax, (x0 + 0.48, y + 0.28), (x0 - 0.32, y + 0.28), color=col,
+              lw=1.4, style='-', shrinkA=2, shrinkB=0)
+        arrow(ax, (x0 - 0.32, y + 0.28), (x0 - 0.32, back + 0.28), color=col,
+              lw=1.4, style='-', shrinkA=0, shrinkB=0)
+        arrow(ax, (x0 - 0.32, back + 0.28), (x0 - 0.02, back + 0.28),
+              color=col, lw=1.4, shrinkA=0)
+        text(ax, x0 - 0.46, (y + back) / 2 + 0.28, loop_label, size=9.4,
+             color=col, ha='right', glowing=False)
+        arrow(ax, (x0 + w / 2, y - 0.02), (x0 + w / 2, y - 0.42), color=col,
+              lw=1.4)
+        text(ax, x0 + w / 2 + 0.18, y - 0.22, exit_label, size=9.4,
+             color=AMBER, ha='left', glowing=False)
+        for i, nt in enumerate(notes):
+            text(ax, x0 + w / 2, y - 0.68 - i * 0.32, nt, size=9.8,
+                 color=col if i == 0 else GREY_L, glowing=False)
+
+    flow(1.35, 4.60, CYAN, 'Monte Carlo - wait, then use what happened',
+         ['V = 0 everywhere',
+          'run one whole episode with pi',
+          'walk it backwards:  G <- r + gamma G',
+          'V(s) <- V(s) + alpha ( G - V(s) )'],
+         'another episode?', 'yes', 'no -> done',
+         ['nothing moves until the episode ends',
+          'the target is measured, never guessed'])
+
+    flow(7.25, 4.60, TEAL_L, 'TD(0) - take one step, then lean on yourself',
+         ['V = 0 everywhere',
+          "take one step with pi:  s --r--> s'",
+          "V(s) <- V(s) + alpha ( r + gamma V(s') - V(s) )",
+          "s <- s'"],
+         "is s' terminal?", 'no', 'yes -> reset to the start and keep going',
+         ['it updates before the episode is over',
+          'the target contains its own current guess'])
+
+    # ================================================= 3. the knob
+    band(3.25, 3, 'the knob between them: how many real rewards go in')
+    by_n = {r['n']: r['rms'] for r in NSTEP}
+    best_n = min((r for r in NSTEP if r['n'] != 'whole episode'),
+                 key=lambda r: r['rms'])
+    best_lam = min(LAMS, key=lambda r: r['rms'])
+    rows = [('TD(0)', "r1  +  gamma V(s1)", by_n[1], TEAL_L),
+            ('2-step', "r1  +  gamma r2  +  gamma^2 V(s2)", by_n[2], AMBER),
+            ('n-step', "r1  +  ...  +  gamma^n V(sn)", None, TEAL),
+            ('Monte Carlo', "r1  +  gamma r2  +  ...  +  gamma^(T-1) rT   "
+             "- no V anywhere", by_n['whole episode'], CYAN)]
+    for i, (name, formula, rms, col) in enumerate(rows):
+        y = 2.78 - i * 0.42
+        text(ax, 0.95, y, name, size=10.5, color=col, ha='left',
+             glowing=False)
+        text(ax, 3.10, y, formula, size=10.2, color=GREY_L, ha='left',
+             glowing=False)
+        if rms is not None:
+            text(ax, 12.45, y, 'rms %.4f' % rms, size=10, color=col,
+                 ha='right', glowing=False)
+    text(ax, 6.5, 0.90, 'TD(lambda) is a weighted average over every n at '
+         'once, weight (1-lambda) lambda^(n-1): lambda = 0 is TD(0) and '
+         'lambda = 1 is Monte Carlo', size=10, color=GREY_L, glowing=False)
+    text(ax, 6.5, 0.52, 'on the %d-state walk over %d episodes the best of '
+         'both is in the middle: n = %d at %.4f and lambda = %.1f at %.4f'
+         % (len(T.WALK.live), NSTEP_EPISODES, best_n['n'], best_n['rms'],
+            best_lam['lambda'], best_lam['rms']), size=11.5, color=CYAN)
+    save(fig, os.path.join(HERE, 'day74_algorithm.png'))
+
+
 def overview():
     """One update rule, three choices of target, and what each costs."""
     fig, ax = canvas(12.6, 7.2, xlim=(0, 12.6), ylim=(0.3, 7.6))
@@ -331,6 +457,7 @@ def fig5():
 
 
 if __name__ == '__main__':
+    algorithm()
     overview()
     fig0()
     fig1()
@@ -338,4 +465,4 @@ if __name__ == '__main__':
     fig3()
     fig4()
     fig5()
-    print('wrote 7 figures')
+    print('wrote 8 figures')

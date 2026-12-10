@@ -31,6 +31,8 @@ li     { margin: .3em 0; }
 <p><em>100 Days of Python - day 74</em></p>
 <p>要判斷一條回家的路好不好，你其實有兩種做法。第一種是整條開完，記下「今天花了五十分鐘」， 開個幾週之後就有一個還不錯的平均。第二種更省，而且你每天都在無意識地做：開出去兩分鐘，看到 橋上已經在塞，你<strong>當下</strong>就把這條路的評價改掉——不是因為這趟結束了，而是因為你對「從這裡到 家大概還要多久」本來就有個粗略的感覺。</p>
 <p>這兩種做法就是今天的兩個演算法。第一種是 Monte Carlo：等結束，用真的發生的事。第二種是 temporal-difference learning（TD）：走一步真的，剩下的用自己現在的估計補上去。今天其他所有 東西，都是從這一個差別長出來的。</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2074%20-%20monte%20carlo%20and%20td%20learning/imgs/day74_algorithm.png">
+<p>上面那張圖就是今天的演算法全貌：學習器拿到的是什麼、同樣一批 episode 可以跑的兩條流程， 以及夾在中間的那個旋鈕。</p>
 <img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2074%20-%20monte%20carlo%20and%20td%20learning/imgs/day74_overview.png">
 <h2>它在強化學習裡的位置</h2>
 <p>Day 73 手上有整本規則書：轉移機率與獎勵都是寫好的表，所以一個策略值多少是線性代數。今天學習 者只拿得到回合，其他什麼都沒有。這件事叫 <strong>prediction（預測）</strong>——算出一個<strong>固定</strong>策略值多少， 是整個迴圈的一半；另一半「要選哪個動作」得先有這一半才站得住。</p>

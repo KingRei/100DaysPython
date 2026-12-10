@@ -9,6 +9,11 @@ different ways, what each method writes into `V`, the noise and the bias measure
 side, the step-size table that decides which one wins, n-step and TD(lambda), the eight
 episodes that get two different answers, and the two ways an episode breaks the method.
 
+![img](https://github.com/KingRei/100DaysPython/blob/master/day%2074%20-%20monte%20carlo%20and%20td%20learning/imgs/day74_algorithm.png?raw=true)
+
+The figure above is the whole algorithm: what the learner is handed, the two control
+flows it can run over the same episodes, and the knob that sits between them.
+
 ![img](https://github.com/KingRei/100DaysPython/blob/master/day%2074%20-%20monte%20carlo%20and%20td%20learning/imgs/day74_overview.png?raw=true)
 
 Day 73 had the rules written down, so the value of a policy was a linear solve. Here the
