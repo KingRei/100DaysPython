@@ -31,6 +31,8 @@ li     { margin: .3em 0; }
 <p><em>100 Days of Python - day 75</em></p>
 <p>Think about how you learned to drive a route with a tricky junction. There are two things you could be judging. One is &quot;how good is this route, assuming I drive it properly&quot; - the plan you would recommend to someone else. The other is &quot;how good is this route for me, right now, including the two times a month I misjudge that junction&quot;. Those are different numbers, and if the junction has a kerb on one side they can recommend different routes.</p>
 <p>That is the whole difference between the two algorithms in this article, and it is one line of code. Both are learning to act rather than just to score - the policy is now the thing being learned, which means the data is collected by the answer you are still looking for.</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2075%20-%20q-learning%20and%20sarsa/imgs/day75_algorithm.png">
+<p>The figure above is the whole algorithm: the backup diagram each rule draws, the three lines both of them are made of, and what the one difference between them costs.</p>
 <img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2075%20-%20q-learning%20and%20sarsa/imgs/day75_overview.png">
 <h2>Where this sits in reinforcement learning</h2>
 <p>Day 73 solved for the best policy with the rules in hand. Day 74 estimated what a <em>fixed</em> policy was worth from episodes alone. Today is <strong>control</strong>: estimate and improve at the same time, from experience, with no model. That is the first algorithm in this series that actually learns to do something.</p>
@@ -46,6 +48,20 @@ if rule == &#x27;q&#x27;:
 if rule == &#x27;expected&#x27;:
     return r + gamma * (policy_probs(q, s2, eps, n_actions) @ q[s2])</code></pre>
 <p><code>a2</code> is the action the agent is really about to take, exploration and all, so SARSA learns the value of the policy it is following - <strong>on-policy</strong>. <code>max</code> is the best action available whether or not it gets taken, so Q-learning learns the value of the greedy policy while behaving some other way - <strong>off-policy</strong>.</p>
+<h3>The three lines, in order</h3>
+<p>Both algorithms are the same three lines. Only the first one differs.</p>
+<p><strong>1. The TD target - what you now think this move was worth.</strong></p>
+<pre><code>SARSA        y_t = r_(t+1) + gamma * Q(s_(t+1), a_(t+1))
+Q-learning   y_t = r_(t+1) + gamma * max_a Q(s_(t+1), a)</code></pre>
+<p><code>r_(t+1)</code> is the reward the world just paid you for taking <code>a_t</code> in <code>s_t</code> - the one piece of this that is not an opinion. <code>gamma</code> is how much a reward one step later is worth compared to one now; on the cliff it is 1, because episodes end on their own and there is nothing to discount. The last term is your current belief about what happens <em>after</em> the move, and it is the only place the two algorithms disagree: SARSA plugs in the action the agent is really about to take, exploration and all, while Q-learning plugs in the largest number in that row - an action it may never take. <strong>If <code>s_(t+1)</code> is terminal the whole <code>gamma</code> term is dropped</strong>, because there is no future there, whatever the table still happens to hold for that row.</p>
+<p><strong>2. The TD error - how far the old number was from that.</strong></p>
+<pre><code>delta_t = y_t - Q(s_t, a_t)</code></pre>
+<p>Positive means the move turned out better than the table said.</p>
+<p><strong>3. The update - step that fraction of the way across.</strong></p>
+<pre><code>Q(s_t, a_t)  &lt;-  Q(s_t, a_t) + alpha * delta_t</code></pre>
+<p>The sign is a <strong>plus</strong>. <code>delta_t</code> already points from the number you have towards the number you want, so adding a fraction of it moves you part of the way there; subtracting it would walk away from the target and the table would diverge. Expanded, the line is <code>Q &lt;- (1 - alpha) * Q + alpha * y_t</code>, which says what <code>alpha</code> really is: how much of the new estimate to believe, and how much of the old one to keep.</p>
+<p>Why a learning rate at all? The thing being solved is an expectation - <code>Q_pi(s, a) = E[ R_(t+1) + gamma * Q_pi(S_(t+1), A_(t+1)) ]</code> for SARSA, and the same with a <code>max</code> inside for Q-learning - but a single step gives you exactly one sample of it. Stepping a fraction <code>alpha</code> of the way towards each sample is what averages them over time, which is why <code>alpha</code> has to shrink (or stay small) for the table to settle.</p>
+<p>Expected SARSA is the obvious third option: instead of the one action that was sampled, use every action weighted by how likely the policy is to pick it, <code>E_pi[ Q(s_(t+1), .) ]</code>. Same target, with the sampling noise taken out of it by arithmetic rather than by averaging.</p>
 <h2>The cliff</h2>
 <img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2075%20-%20q-learning%20and%20sarsa/imgs/day75_0.png">
 <p>A 4x12 grid. Start bottom-left, goal bottom-right, and the ten squares between them are a cliff: stepping in costs -100 and puts you back at the start. Every other step costs -1, so the shortest route runs along the cliff edge.</p>

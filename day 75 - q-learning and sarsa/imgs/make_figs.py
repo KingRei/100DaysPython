@@ -52,6 +52,139 @@ def cliff_grid(ax, x0, y0, q, cell=CELL, path=True, mark=None):
     return x0 + C.CLIFF_COLS * cell
 
 
+def algorithm():
+    """The lead figure: the backup diagram for each rule, then the three
+    lines both of them are made of."""
+    fig, ax = canvas(13.0, 12.2, xlim=(0, 13.0), ylim=(0.15, 12.55))
+    text(ax, 6.5, 12.45, 'the same three lines twice - the only disagreement '
+         'is which next action the target believes in', size=14.5)
+
+    def band(y, n, label):
+        text(ax, 0.42, y, '%d' % n, size=13, color=AMBER, ha='left')
+        text(ax, 0.95, y, label, size=12, color=AMBER, ha='left',
+             glowing=False)
+
+    # ================================================= 1. backup diagrams
+    band(11.95, 1, 'the backup diagram: where the target comes from')
+
+    def spine(cx, col):
+        """s_t -> a_t -> r -> s_t+1, the part both rules share."""
+        ys = [11.00, 10.05, 8.85]
+        node(ax, cx, ys[0], '', r=0.22, fill='none', edge=col, lw=1.8)
+        node(ax, cx, ys[1], '', r=0.22, fill=col, edge=col, lw=1.8)
+        node(ax, cx, ys[2], '', r=0.22, fill='none', edge=col, lw=1.8)
+        arrow(ax, (cx, ys[0] - 0.22), (cx, ys[1] + 0.22), color=col, lw=1.6,
+              shrinkA=0, shrinkB=0)
+        arrow(ax, (cx, ys[1] - 0.22), (cx, ys[2] + 0.22), color=col, lw=1.6,
+              shrinkA=0, shrinkB=0)
+        text(ax, cx - 0.42, (ys[0] + ys[1]) / 2, 's_t', size=10.5, color=col,
+             ha='right', glowing=False)
+        text(ax, cx - 0.42, ys[1], 'a_t', size=10.5, color=col, ha='right',
+             glowing=False)
+        text(ax, cx + 0.38, ys[1], 'Q(s_t, a_t)', size=10.5, color=col,
+             ha='left', glowing=False)
+        text(ax, cx - 0.42, (ys[1] + ys[2]) / 2, 'r_(t+1)', size=10.5,
+             color=AMBER, ha='right', glowing=False)
+        text(ax, cx - 0.42, ys[2], "s_(t+1)", size=10.5, color=col,
+             ha='right', glowing=False)
+        return ys
+
+    # ---- SARSA: one sampled next action
+    cx = 3.00
+    ys = spine(cx, CYAN)
+    node(ax, cx, 7.85, '', r=0.22, fill=CYAN, edge=CYAN, lw=1.8)
+    arrow(ax, (cx, ys[2] - 0.22), (cx, 7.85 + 0.22), color=CYAN, lw=1.6,
+          shrinkA=0, shrinkB=0)
+    text(ax, cx - 0.42, 7.85, 'a_(t+1)', size=10.5, color=CYAN, ha='right',
+         glowing=False)
+    text(ax, cx + 0.38, 7.85, 'Q(s_(t+1), a_(t+1))', size=10.5, color=CYAN,
+         ha='left', glowing=False)
+    arrow(ax, (cx + 2.75, 8.05), (cx + 2.75, 9.95), color=AMBER, lw=1.8)
+    text(ax, cx + 2.90, 9.00, 'backed up\ninto Q(s_t, a_t)', size=9.6,
+         color=AMBER, ha='left', glowing=False)
+    text(ax, cx, 11.50, 'SARSA', size=12.5, color=CYAN, glowing=False)
+    text(ax, cx + 0.45, 7.30, 'one filled dot: the action the agent is really '
+         'about to take,', size=9.8, color=GREY_L, glowing=False)
+    text(ax, cx + 0.45, 6.98, 'exploration and all - so this prices the '
+         'policy being followed', size=9.8, color=CYAN, glowing=False)
+
+    # ---- Q-learning: every next action, then the largest
+    cx = 9.40
+    ys = spine(cx, TEAL_L)
+    for dx in (-0.85, 0.0, 0.85):
+        node(ax, cx + dx, 7.85, '', r=0.22, fill=TEAL_L, edge=TEAL_L, lw=1.8)
+        arrow(ax, (cx, ys[2] - 0.22), (cx + dx, 7.85 + 0.22), color=TEAL_L,
+              lw=1.6, shrinkA=0, shrinkB=2)
+    text(ax, cx + 1.25, 7.85, 'max_a  Q(s_(t+1), a)', size=10.5,
+         color=TEAL_L, ha='left', glowing=False)
+    arrow(ax, (cx - 1.70, 8.25), (cx - 1.70, 9.95), color=AMBER, lw=1.8)
+    text(ax, cx, 11.50, 'Q-learning', size=12.5, color=TEAL_L, glowing=False)
+    text(ax, cx - 1.15, 7.30, 'every dot in the row is read and none of them '
+         'is taken:', size=9.8, color=GREY_L, ha='left', glowing=False)
+    text(ax, cx - 1.15, 6.98, 'the largest goes into the target, so this '
+         'prices the greedy policy', size=9.8, color=TEAL_L, ha='left',
+         glowing=False)
+
+    # ================================================= 2. the three lines
+    band(6.40, 2, 'the three lines, written out')
+    heads = [(6.00, 'SARSA', CYAN), (10.50, 'Q-learning', TEAL_L)]
+    for x, name, col in heads:
+        text(ax, x, 5.98, name, size=11.5, color=col, glowing=False)
+    rows = [('1. the TD target',
+             'what you now think this move was worth',
+             'y_t  =  r_(t+1)  +  gamma * Q(s_(t+1), a_(t+1))',
+             'y_t  =  r_(t+1)  +  gamma * max_a Q(s_(t+1), a)'),
+            ('2. the TD error',
+             'how far the old number was from that',
+             'delta_t  =  y_t  -  Q(s_t, a_t)',
+             'delta_t  =  y_t  -  Q(s_t, a_t)'),
+            ('3. the update',
+             'step that fraction of the way across',
+             'Q(s_t, a_t)  <-  Q(s_t, a_t)  +  alpha * delta_t',
+             'Q(s_t, a_t)  <-  Q(s_t, a_t)  +  alpha * delta_t')]
+    for i, (name, gloss, left, right) in enumerate(rows):
+        y = 5.40 - i * 0.84
+        text(ax, 0.60, y + 0.17, name, size=10.5, color=AMBER, ha='left',
+             glowing=False)
+        text(ax, 0.60, y - 0.15, gloss, size=9.4, color=GREY_L, ha='left',
+             glowing=False)
+        for x0, w, formula, col in ((3.85, 4.30, left, CYAN),
+                                    (8.35, 4.30, right, TEAL_L)):
+            box(ax, x0, y - 0.28, w, 0.60, label=None, fill=NAVY, edge=col,
+                lw=1.4)
+            text(ax, x0 + w / 2, y + 0.02, formula, size=9.2, color=col,
+                 glowing=False)
+    text(ax, 6.5, 2.90, 'the sign is a plus: delta already points from the '
+         'number you have towards the number you want, so adding alpha * '
+         'delta moves you part of the way there', size=10.2, color=GREY_L,
+         glowing=False)
+    text(ax, 6.5, 2.56, 'and when s_(t+1) is terminal the whole gamma term '
+         'is dropped - there is no future to discount, whatever the table '
+         'still holds for that row', size=10.2, color=GREY_L, glowing=False)
+
+    # ================================================= 3. what it buys
+    band(2.00, 3, 'what that one difference costs on the cliff')
+    by = {r['rule']: r for r in CLIFF}
+    cols = [('SARSA', 'sarsa', CYAN), ('Q-learning', 'q', TEAL_L),
+            ('expected SARSA', 'expected', AMBER)]
+    for i, (name, key, col) in enumerate(cols):
+        r = by[key]
+        x = 1.10 + i * 4.00
+        box(ax, x, 0.80, 3.70, 0.90, label=None, fill=NAVY, edge=col, lw=1.4)
+        text(ax, x + 0.20, 1.44, name, size=10.8, color=col, ha='left',
+             glowing=False)
+        text(ax, x + 0.20, 1.14, 'while learning %s, greedy %s steps'
+             % (r['online return while learning'], r['their steps']),
+             size=9.4, color=GREY_L, ha='left', glowing=False)
+        text(ax, x + 0.20, 0.92, 'greedy reaches the goal in %s runs'
+             % r['greedy runs that reach the goal'], size=9.4, color=col,
+             ha='left', glowing=False)
+    text(ax, 6.5, 0.42, 'the safest route while you are still falling off and '
+         'the shortest route once you have stopped are two different '
+         'questions', size=11.5, color=CYAN)
+    save(fig, os.path.join(HERE, 'day75_algorithm.png'))
+
+
 def overview():
     """One update rule, and the only question is where the next value comes from."""
     fig, ax = canvas(12.6, 7.2, xlim=(0, 12.6), ylim=(0.3, 7.6))
@@ -285,10 +418,11 @@ def fig4():
 
 
 if __name__ == '__main__':
+    algorithm()
     overview()
     fig0()
     fig1()
     fig2()
     fig3()
     fig4()
-    print('wrote 6 figures')
+    print('wrote 7 figures')

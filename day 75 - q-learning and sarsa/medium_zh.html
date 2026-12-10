@@ -31,6 +31,8 @@ li     { margin: .3em 0; }
 <p><em>100 Days of Python - day 75</em></p>
 <p>想想你怎麼評估一條有個難開路口的通勤路線。你其實可以在評兩件不同的事。一件是「這條路線好不 好——假設我每次都開得很準」，也就是你會推薦給別人的那個版本。另一件是「這條路線對<strong>現在的我</strong> 好不好，包含我每個月總會有兩次把那個路口判斷錯」。這是兩個不一樣的數字；而如果那個路口旁邊 剛好是個路緣，這兩個數字會推薦你走兩條不同的路。</p>
 <p>這就是今天兩個演算法的全部差別，而且差在一行程式碼。它們都不只是在打分數，而是在<strong>學怎麼 行動</strong>——策略本身變成要學的東西，於是資料是由「你還在找的那個答案」收集來的。</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2075%20-%20q-learning%20and%20sarsa/imgs/day75_algorithm.png">
+<p>上面那張圖就是今天的演算法全貌：兩個規則各自畫出來的 backup diagram、它們共用的那三行， 以及那唯一一處差別在懸崖上要付的代價。</p>
 <img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2075%20-%20q-learning%20and%20sarsa/imgs/day75_overview.png">
 <h2>它在強化學習裡的位置</h2>
 <p>Day 73 在規則已知時解出最佳策略；Day 74 在只有回合的情況下估一個<strong>固定</strong>策略值多少。今天是 <strong>control（控制）</strong>：一邊估一邊改，全部從經驗來，沒有模型。這是整個系列裡第一個真的「學會做 一件事」的演算法。</p>
@@ -46,6 +48,20 @@ if rule == &#x27;q&#x27;:
 if rule == &#x27;expected&#x27;:
     return r + gamma * (policy_probs(q, s2, eps, n_actions) @ q[s2])</code></pre>
 <p><code>a2</code> 是 agent <strong>真的馬上要走</strong>的那一步，包含探索在內，所以 SARSA 學到的是「它正在跑的那個 策略」值多少——<strong>on-policy</strong>。<code>max</code> 則是可以走的最好那一步，不管實際上會不會走，所以 Q-learning 學的是「貪婪策略」值多少，而它自己在走的是別的——<strong>off-policy</strong>。</p>
+<h3>那三行，照順序</h3>
+<p>兩個演算法都是同樣三行，只有第一行不一樣。</p>
+<p><strong>1. TD target——你現在認為「這一步」值多少。</strong></p>
+<pre><code>SARSA        y_t = r_(t+1) + gamma * Q(s_(t+1), a_(t+1))
+Q-learning   y_t = r_(t+1) + gamma * max_a Q(s_(t+1), a)</code></pre>
+<p><code>r_(t+1)</code> 是世界剛剛為「在 <code>s_t</code> 做 <code>a_t</code>」付給你的那個獎勵——這一行裡唯一不是意見的東西。 <code>gamma</code> 是「晚一步拿到的獎勵，比現在拿到的少算多少」；懸崖這裡是 1，因為回合自己會結束，沒有 什麼需要折現。最後一項是你<strong>現在</strong>對「這一步之後會怎樣」的信念，而兩個演算法只在這裡分家： SARSA 代入的是 agent 真的要做的下一個動作（連探索也算進去），Q-learning 代入的是那一列裡最大 的那個數字——一個它可能根本不會去做的動作。<strong>如果 <code>s_(t+1)</code> 是終止狀態，整個 <code>gamma</code> 項直接 丟掉</strong>，因為那裡沒有未來，不管表格那一列還留著什麼數字。</p>
+<p><strong>2. TD error——舊的那個數字離它有多遠。</strong></p>
+<pre><code>delta_t = y_t - Q(s_t, a_t)</code></pre>
+<p>正的就代表這一步的結果比表格說的好。</p>
+<p><strong>3. Update——朝那個方向走一小段。</strong></p>
+<pre><code>Q(s_t, a_t)  &lt;-  Q(s_t, a_t) + alpha * delta_t</code></pre>
+<p>符號是<strong>加號</strong>。<code>delta_t</code> 本身已經是「從你手上的數字指向你想要的數字」的那個方向，所以加上它 的一小部分就是往目標走一段；寫成減號會往反方向走，表格會發散。把它展開是 <code>Q &lt;- (1 - alpha) * Q + alpha * y_t</code>，這就說清楚 <code>alpha</code> 到底是什麼：新估計要信多少、舊的要 留多少。</p>
+<p>為什麼需要學習率？要解的其實是一個期望值——SARSA 是 <code>Q_pi(s, a) = E[ R_(t+1) + gamma * Q_pi(S_(t+1), A_(t+1)) ]</code>，Q-learning 是同一式但裡面是 <code>max</code>——可是走一步只給你其中<strong>一個樣本</strong>。每次朝樣本走 <code>alpha</code> 的比例，就是在用時間把這些樣本 平均起來，所以 <code>alpha</code> 必須夠小（或逐漸變小），表格才會停下來。</p>
+<p>expected SARSA 是很自然的第三種：不要用抽到的那一個動作，而是把每個動作按照策略選它的機率加權 起來，<code>E_pi[ Q(s_(t+1), .) ]</code>。同一個 target，但抽樣的雜訊是用算術消掉的，不是靠多跑幾次平均掉。</p>
 <h2>懸崖</h2>
 <img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2075%20-%20q-learning%20and%20sarsa/imgs/day75_0.png">
 <p>4x12 的格子。左下出發、右下是終點，中間那十格是懸崖：踩進去扣 100 並把你送回起點。其他每一 步扣 1，所以最短的路就貼著懸崖邊走。</p>

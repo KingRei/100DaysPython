@@ -9,6 +9,11 @@ cliff, what each algorithm collects while learning against what its table is wor
 afterwards, what happens as `eps` is turned down, the greedy readout that gets stuck, the
 maximisation bias that double Q-learning fixes, and the walk back to Day 73's answer.
 
+![img](https://github.com/KingRei/100DaysPython/blob/master/day%2075%20-%20q-learning%20and%20sarsa/imgs/day75_algorithm.png?raw=true)
+
+The backup diagram each rule draws, the three lines both of them are made of, and what
+the one difference between them costs.
+
 ![img](https://github.com/KingRei/100DaysPython/blob/master/day%2075%20-%20q-learning%20and%20sarsa/imgs/day75_overview.png?raw=true)
 
 Day 73 solved for the best policy with the rules in hand. Day 74 scored a *fixed* policy
@@ -24,6 +29,33 @@ expected SARSA  Q(s,a) += alpha ( r + gamma E_pi[Q(s',.)]  - Q(s,a) )   # the av
 The table is `Q(s, a)` and not `V(s)` because without a model you cannot ask which action
 leads to the best next state - so each action keeps its own number and acting is an argmax
 over a row.
+
+
+## The three lines, in order
+
+Both algorithms are the same three lines; only the first differs.
+
+| | SARSA | Q-learning |
+|---|---|---|
+| 1. TD target | `y_t = r_(t+1) + gamma * Q(s_(t+1), a_(t+1))` | `y_t = r_(t+1) + gamma * max_a Q(s_(t+1), a)` |
+| 2. TD error | `delta_t = y_t - Q(s_t, a_t)` | `delta_t = y_t - Q(s_t, a_t)` |
+| 3. update | `Q(s_t, a_t) <- Q(s_t, a_t) + alpha * delta_t` | `Q(s_t, a_t) <- Q(s_t, a_t) + alpha * delta_t` |
+
+`r_(t+1)` is the reward the world just paid for taking `a_t` in `s_t` - the only part of the
+target that is not an opinion. `gamma` says how much a reward one step later counts; here it
+is 1, because episodes end on their own. The last term is the current belief about what
+happens after the move, and it is the only disagreement: SARSA uses the action the agent is
+really about to take, exploration included, while Q-learning uses the largest number in that
+row, an action it may never take. **When `s_(t+1)` is terminal the whole `gamma` term is
+dropped** - there is no future there, whatever the table still holds for that row.
+
+The update sign is a **plus**: `delta_t` already points from the number you have towards the
+number you want. Written out it is `Q <- (1 - alpha) * Q + alpha * y_t`, which is what
+`alpha` actually means - how much of the new estimate to believe and how much of the old one
+to keep. A learning rate is needed because the equation being solved is an expectation while
+one step gives exactly one sample of it; stepping a fraction of the way towards each sample
+is what averages them.
+
 
 ## The cliff
 
