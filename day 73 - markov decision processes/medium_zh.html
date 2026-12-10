@@ -31,8 +31,19 @@ li     { margin: .3em 0; }
 <p><em>100 Days of Python - day 73</em></p>
 <p>結冰的路面上走回家。近的那條沿著一段石階的上緣走，遠的那條多花兩分鐘。你對自己的腳步沒有 十足把握——大部分時候踩到你想踩的地方，偶爾不是——而你會在不特別思考的情況下做出取捨：繞路 要付多少、摔下去有多慘、滑一下的機率有多大。</p>
 <p>今天要做的，是把這個答案<strong>算出來</strong>而不是用感覺的，而且是在一個小到可以算出精確答案的世界 上。</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2073%20-%20markov%20decision%20processes/imgs/day73_intro.png">
 <img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2073%20-%20markov%20decision%20processes/imgs/day73_overview.png">
 <p>上面那張圖就是今天的全部：一個 Markov decision process 跑的那個迴圈、轉移規則在這張格子上 實際做了什麼，以及那一行 backup 怎麼變成一個計畫的兩條路。</p>
+<h2>在一切之前，先看那個迴圈</h2>
+<p>強化學習的所有東西都發生在同一個迴圈裡。每一步，agent 選一個<strong>動作（action）</strong>；世界動一下，回 傳一個<strong>觀察（observation）</strong>和一個<strong>獎勵（reward）</strong>；agent 再根據現在看到的東西選下一個動作。 介面就只有這樣。獎勵是一個數字，而且是 agent 唯一拿得到的「什麼叫比較好」的定義——其他所有它 相信的東西，都得自己算出來。</p>
+<p>當<strong>觀察就等於世界的狀態</strong>（沒有東西被藏起來，agent 對「我在哪」的認知跟世界自己的答案是同一 件事），這個迴圈就是一個 <strong>Markov decision process</strong>。今天就是這個設定。兩者不相等的時候—— 手上的撲克牌、看不到背後的機器人——agent 就得自己從歷史紀錄組出一個狀態，今天的保證也就不再 完整成立。</p>
+<p><strong>Markov</strong> 常被引用成「給定現在，未來與過去無關」。實用版更短：這一格加上這一個動作，就足以說 出接下來會發生什麼，所以走到這裡的那條路可以整個丟掉。這裡有一件事值得講明白：<strong>這是你所選的 那個「狀態」的性質，不是世界的性質</strong>。想像一個接咖啡訂單的機器人：如果它的獎勵只跟眼前這一杯 有關，那「目前這張訂單」就是一個 Markov 狀態；如果它還會因為清掉一堆還沒做的舊訂單而拿到獎 勵，那「目前這張訂單」就<strong>不再</strong>是 Markov 了——而解法不是換演算法，是把狀態做大一點，把那個 待辦堆也放進去。</p>
+<h3>Agent 可以持有的三種東西</h3>
+<p>同一個世界，agent 可以只持有三樣東西裡的任何一樣，而它手上有哪一樣，決定了它能做什麼：</p>
+<ul><li><strong>策略（policy）</strong>：每個狀態一個動作，就這樣。它能行動，但說不出為什麼，也說不出任何一格值 多少。</li><li><strong>價值函數（value function）</strong>：每個狀態一個數字，代表從這裡開始往後值多少。它能把格子排出 高低，而行動就是往前看一步。</li><li><strong>模型（model）</strong>：<code>P(s&#x27; | s, a)</code> 與 <code>R</code>，也就是 agent 自己對「世界會怎麼反應」的預測。有模 型就可以不動身體直接規劃。</li></ul>
+<p>圖裡的 (a) 是世界本身——白色（有框）的格子是<strong>你被允許站上去的地方</strong>，不是「已經走過的格子」。 (b)、(c)、(d) 則是同一個世界的三種寫法：一格一個箭頭、一格一個數字、以及那張轉移與獎勵的表。</p>
+<p><strong>今天模型是直接給你的</strong>，這正是答案可以算到精確的原因：策略與價值是「算出來的」，不是「學出來 的」。從明天開始模型會被收走，兩者都只能從 episode 去估——那就是 Part 10 剩下的全部。</p>
+<p>還有一件圖裡悄悄在講的事：reward 跟 value 是兩個不同的量，把它們搞混是最常見的入門錯誤。這裡 每一個非終止格，踩上去都一樣付 -0.04。起點右邊兩格值 0.9578，陷阱正上方那格值 0.7003——同樣的 即時獎勵，完全不同的未來。獎勵是給你的；價值要自己算出來，而算出它就是全部的工作。</p>
 <h2>它在強化學習裡的位置</h2>
 <p><strong>Markov decision process</strong> 是整個強化學習書寫用的那個框架：一組狀態、一組動作、一條轉移 規則 <code>P(s&#x27; | s, a)</code>、一個獎勵 <code>R(s, a)</code>，加上一個折扣 <code>gamma</code>。Markov 這個字是一個承諾——你 會落到哪裡只取決於你現在站的格子和你選的動作，<strong>跟你是怎麼走到這裡的無關</strong>。Day 71 的環境 介面是一個你只能戳的 MDP；Day 72 的 bandit 則是一個只有一個狀態的 MDP。</p>
 <p>今天跟後面每一天的差別只有一個：<strong>規則是直接以表格的形式交給你的</strong>。手上有 <code>P</code> 跟 <code>R</code> 的 時候，找最佳策略是線性代數——沒有探索、沒有抽樣、沒有學習率。所以這一天有兩個任務：</p>
@@ -169,5 +180,6 @@ policy iteration (exact solve)         5             5     0.7453      0.0000</c
 <p>代價是那張表。<code>|S| x |A| x |S|</code> 在這裡是 484 個數字，在幾乎其他任何地方都寫不下來；這就是 為什麼接下來幾天改成抽樣而不是掃描，再後面幾天則把 <code>V</code> 這個陣列換成一個函數。</p>
 <p>明天表格就會被拿走：Monte Carlo 與 temporal-difference learning——同一個 backup，但把「對所有 s&#x27; 取期望」換成「抽一個 s&#x27; 出來」。</p>
 <p>可以直接跑的模組、notebook，以及一頁把上面全部動起來的互動頁面都在 repo 裡： <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2073%20-%20markov%20decision%20processes">day 73 on GitHub</a></p>
+<p>這一塊講得最清楚的課程還是 David Silver 的：<a href="https://davidstarsilver.wordpress.com/teaching/">davidstarsilver.wordpress.com/teaching</a>——上面那個 agent–環境迴圈、以及 policy / value / model 的三分法，都是照他前兩講的講法。</p>
 </body>
 </html>

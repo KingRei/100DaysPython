@@ -9,6 +9,8 @@ single square, value iteration sweeping until the numbers stop, policy iteration
 in five rounds, the way a truncated evaluation stops quietly on a worse policy, the four
 different plans that one step cost produces, and what the discount does.
 
+![img](https://github.com/KingRei/100DaysPython/blob/master/day%2073%20-%20markov%20decision%20processes/imgs/day73_intro.png?raw=true)
+
 ![img](https://github.com/KingRei/100DaysPython/blob/master/day%2073%20-%20markov%20decision%20processes/imgs/day73_overview.png?raw=true)
 
 A slippery 3x4 grid: you go where you meant 80% of the time and 10% to each side, there is a
@@ -20,6 +22,41 @@ estimated.
 Nothing in `mdp.py` samples anything - no episodes, no seeds, no averages over runs. That is
 what makes this day the yardstick for everything after it, all of which is trying to find
 the same answer without being shown the table.
+
+
+## The loop, before anything else
+
+Everything in reinforcement learning happens inside one loop. At each step the agent picks
+an **action**; the world moves and hands back an **observation** and a **reward**; the agent
+picks its next action from what it now sees. The reward is a single number and it is the
+only definition of "better" the agent is ever given.
+
+The loop is a **Markov decision process** when the observation *is* the state of the world -
+nothing hidden - which is today's setting. **Markov** means this square and this action are
+enough to say what happens next, so the route that got you here can be thrown away. That is
+a property of the state you chose, not of the world: if a coffee-order robot is also paid
+for clearing a backlog, "the current order" stops being Markov, and the fix is a bigger
+state rather than a different algorithm.
+
+Given the same world an agent can hold three different things, and which one it has decides
+what it can do:
+
+| | what it is | what it buys |
+|---|---|---|
+| policy | one action per state | it can act, but cannot say why or what anything is worth |
+| value function | one number per state | it can rank squares; acting means looking one step ahead |
+| model | `P(s' \| s, a)` and `R` | it can plan without moving |
+
+In the figure, panel (a) is the world itself - the open squares are where you are *allowed
+to stand*, not squares already visited - and (b), (c), (d) are that same world written as a
+policy, a value function and a model.
+
+**Today the model is handed to you**, which is why the answer comes out exact: the policy
+and the values are computed, not learned. Note also that reward and value are not the same
+quantity. Every non-terminal square here pays the same -0.04 for stepping onto it, yet the
+square two right of the start is worth 0.9578 and the one above the trap 0.7003 - same
+immediate reward, very different futures.
+
 
 ## The model is two arrays
 
@@ -214,5 +251,6 @@ nothing in the problem prefers a short path.
 
 - [Sutton & Barto, *Reinforcement Learning*, chapters 3-4](http://incompleteideas.net/book/the-book.html)
 - [Russell & Norvig, *AIMA*, chapter 17](https://aima.cs.berkeley.edu/) - this is their 4x3 grid, with one difference: the step cost here is charged on the square you *land on* rather than the one you leave, so the final step into a terminal is free and every utility comes out exactly 0.04 above theirs (the optimal policy is identical)
+- [David Silver's RL course](https://davidstarsilver.wordpress.com/teaching/) - the agent-environment loop and the policy / value / model split are his lectures 1-2
 - [Bellman, *Dynamic Programming* (1957)](https://press.princeton.edu/books/paperback/9780691146683/dynamic-programming)
 - [Puterman, *Markov Decision Processes*](https://onlinelibrary.wiley.com/doi/book/10.1002/9780470316887)

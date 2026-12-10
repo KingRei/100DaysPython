@@ -50,6 +50,129 @@ def grid(ax, x0, y0, pi=None, V=None, cell=CELL, fs=11):
     return x0 + M.COLS * cell
 
 
+def intro():
+    """The high-level picture: the agent-environment loop, and the three
+    different things an agent can keep in its head about a world."""
+    fig, ax = canvas(13.0, 11.6, xlim=(0, 13.0), ylim=(0.15, 11.95))
+    text(ax, 6.5, 11.85, 'the loop every reinforcement learning algorithm '
+         'sits in, and the three things an agent can keep about a world',
+         size=14)
+
+    def band(y, n, label):
+        text(ax, 0.42, y, '%d' % n, size=13, color=AMBER, ha='left')
+        text(ax, 0.95, y, label, size=12, color=AMBER, ha='left',
+             glowing=False)
+
+    # ================================================= 1. the loop
+    band(11.25, 1, 'the loop: an agent, a world, and three wires between them')
+    box(ax, 4.60, 9.95, 3.80, 1.00, label=None, fill=NAVY, edge=CYAN, lw=1.8)
+    text(ax, 6.50, 10.45, 'the agent', size=12.5, color=CYAN, glowing=False)
+    box(ax, 4.60, 7.00, 3.80, 1.00, label=None, fill=NAVY, edge=TEAL_L,
+        lw=1.8)
+    text(ax, 6.50, 7.50, 'the world', size=12.5, color=TEAL_L, glowing=False)
+
+    # action: down the right-hand side
+    arrow(ax, (8.40, 10.45), (10.40, 10.45), color=AMBER, lw=1.8, style='-',
+          shrinkA=2, shrinkB=0)
+    arrow(ax, (10.40, 10.45), (10.40, 7.50), color=AMBER, lw=1.8, style='-',
+          shrinkA=0, shrinkB=0)
+    arrow(ax, (10.40, 7.50), (8.42, 7.50), color=AMBER, lw=1.8, shrinkA=0)
+    text(ax, 10.60, 9.00, 'action  A_t', size=11, color=AMBER, ha='left',
+         glowing=False)
+    text(ax, 10.60, 8.68, 'the one thing it controls', size=9.6, color=GREY_L,
+         ha='left', glowing=False)
+
+    # observation: up the left-hand side
+    arrow(ax, (4.60, 7.50), (2.60, 7.50), color=TEAL, lw=1.8, style='-',
+          shrinkA=2, shrinkB=0)
+    arrow(ax, (2.60, 7.50), (2.60, 10.45), color=TEAL, lw=1.8, style='-',
+          shrinkA=0, shrinkB=0)
+    arrow(ax, (2.60, 10.45), (4.58, 10.45), color=TEAL, lw=1.8, shrinkA=0)
+    text(ax, 2.40, 9.16, 'observation  O_t', size=11, color=TEAL, ha='right',
+         glowing=False)
+    text(ax, 2.40, 8.84, 'what it gets to see', size=9.6, color=GREY_L,
+         ha='right', glowing=False)
+
+    # reward: straight up the middle
+    arrow(ax, (6.50, 8.02), (6.50, 9.92), color=RED, lw=2.0, shrinkA=0,
+          shrinkB=0)
+    text(ax, 6.72, 9.10, 'reward  R_t', size=11, color=RED, ha='left',
+         glowing=False)
+    text(ax, 6.72, 8.78, 'one number, and the only', size=9.6, color=GREY_L,
+         ha='left', glowing=False)
+    text(ax, 6.72, 8.50, 'definition of "better" there is', size=9.6,
+         color=GREY_L, ha='left', glowing=False)
+
+    text(ax, 6.5, 6.55, 'when the observation *is* the state of the world - '
+         'nothing hidden - the loop is a Markov decision process, which is '
+         'the case today', size=10.4, color=TEAL_L, glowing=False)
+    text(ax, 6.5, 6.21, 'Markov means this square and this action are enough '
+         'to say what happens next; the route that got you here adds nothing',
+         size=10.4, color=GREY_L, glowing=False)
+
+    # ================================================= 2. policy/value/model
+    band(5.75, 2, 'three different things an agent can keep about the same '
+         'world')
+    cell = 0.62
+    xs = [0.95, 4.05, 7.15, 10.25]
+    gy = 2.95
+    panels = [('(a) the world itself', 'walls, one trap, one goal',
+               None, None, GREY_L,
+               '%d squares, one wall, two terminals' % len(M.S)),
+              ('(b) a policy', 'one action per square, nothing else',
+               PI_STAR, None, AMBER,
+               'the optimal one, %.1f steps on average' % OUT['steps']),
+              ('(c) a value function', 'one number per square',
+               None, V_STAR, CYAN,
+               'V*(start) = %.4f' % V_STAR[M.SID[M.START]]),
+              ('(d) a model', "P(s'|s, a) and R, written down",
+               None, None, TEAL_L,
+               '%d%% / %d%% / %d%%, and %.2f a step'
+               % (round(100 * (1 - M.SLIP)), round(50 * M.SLIP),
+                  round(50 * M.SLIP), M.STEP_COST))]
+    for (title, gloss, pi, V, col, caption), x in zip(panels, xs):
+        text(ax, x, 5.30, title, size=11, color=col, ha='left', glowing=False)
+        text(ax, x, 5.02, gloss, size=9.2, color=GREY_L, ha='left',
+             glowing=False)
+        grid(ax, x, gy, pi=pi, V=V, cell=cell, fs=9)
+        text(ax, x + 2 * cell, gy - 0.30, caption, size=9, color=col,
+             glowing=False)
+    # the model panel shows what P actually predicts, as arrows
+    mx = xs[3]
+    src = M.START
+    sx = mx + src[1] * cell + cell / 2
+    sy = gy + (M.ROWS - 1 - src[0]) * cell + cell / 2
+    for (nxt, prob) in M.transition(src, 0):
+        if nxt == src:
+            continue
+        nx = mx + nxt[1] * cell + cell / 2
+        ny = gy + (M.ROWS - 1 - nxt[0]) * cell + cell / 2
+        arrow(ax, (sx, sy), (nx, ny), color=AMBER if prob > 0.5 else TEAL,
+              lw=1.6, shrinkA=10, shrinkB=10)
+
+    # ================================================= 3. which you are given
+    band(2.25, 3, 'which of the three you are handed decides which algorithm '
+         'you can run')
+    rows = [('today, Day 73', 'you are handed the model (d)',
+             'so the policy (b) and the values (c) are computed, not learned',
+             CYAN),
+            ('from tomorrow on', 'the model is taken away',
+             'values and policies have to be estimated from episodes instead',
+             AMBER)]
+    for i, (when, given, consequence, col) in enumerate(rows):
+        y = 1.50 - i * 0.70
+        box(ax, 0.90, y, 11.2, 0.56, label=None, fill=NAVY, edge=col, lw=1.4)
+        text(ax, 1.15, y + 0.28, when, size=10.5, color=col, ha='left',
+             glowing=False)
+        text(ax, 3.35, y + 0.28, given, size=10, color=col, ha='left',
+             glowing=False)
+        text(ax, 6.40, y + 0.28, consequence, size=10, color=GREY_L,
+             ha='left', glowing=False)
+    text(ax, 6.5, 0.32, 'the reward is given; the value has to be worked out, '
+         'and that is the entire job', size=12, color=CYAN)
+    save(fig, os.path.join(HERE, 'day73_intro.png'))
+
+
 def overview():
     """The whole day in one picture: how a state becomes the next one, and
     how that single rule turns into a plan."""
@@ -378,5 +501,6 @@ def fig4():
 
 
 if __name__ == '__main__':
+    intro()
     overview(); fig0(); fig1(); fig2(); fig3(); fig4()
-    print('wrote 6 figures')
+    print('wrote 7 figures')
