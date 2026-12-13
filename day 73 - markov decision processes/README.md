@@ -24,19 +24,17 @@ what makes this day the yardstick for everything after it, all of which is tryin
 the same answer without being shown the table.
 
 
-## The loop, before anything else
+## What an agent can keep about a world
 
-Everything in reinforcement learning happens inside one loop. At each step the agent picks
-an **action**; the world moves and hands back an **observation** and a **reward**; the agent
-picks its next action from what it now sees. The reward is a single number and it is the
-only definition of "better" the agent is ever given.
+Day 71 drew the loop all of this happens inside: the agent sends one action, the world sends
+back an observation and a reward, and the agent picks again from what it now sees. What is
+new here is that **the observation is the whole state of the world** - nothing hidden - and
+that is what turns the loop into a **Markov decision process**.
 
-The loop is a **Markov decision process** when the observation *is* the state of the world -
-nothing hidden - which is today's setting. **Markov** means this square and this action are
-enough to say what happens next, so the route that got you here can be thrown away. That is
-a property of the state you chose, not of the world: if a coffee-order robot is also paid
-for clearing a backlog, "the current order" stops being Markov, and the fix is a bigger
-state rather than a different algorithm.
+**Markov** means this square and this action are enough to say what happens next, so the
+route that got you here can be thrown away. That is a property of the state you chose, not
+of the world: if a coffee-order robot is also paid for clearing a backlog, "the current
+order" stops being Markov, and the fix is a bigger state rather than a different algorithm.
 
 Given the same world an agent can hold three different things, and which one it has decides
 what it can do:

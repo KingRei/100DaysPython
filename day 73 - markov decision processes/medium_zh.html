@@ -34,9 +34,8 @@ li     { margin: .3em 0; }
 <img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2073%20-%20markov%20decision%20processes/imgs/day73_intro.png">
 <img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2073%20-%20markov%20decision%20processes/imgs/day73_overview.png">
 <p>上面那張圖就是今天的全部：一個 Markov decision process 跑的那個迴圈、轉移規則在這張格子上 實際做了什麼，以及那一行 backup 怎麼變成一個計畫的兩條路。</p>
-<h2>在一切之前，先看那個迴圈</h2>
-<p>強化學習的所有東西都發生在同一個迴圈裡。每一步，agent 選一個<strong>動作（action）</strong>；世界動一下，回 傳一個<strong>觀察（observation）</strong>和一個<strong>獎勵（reward）</strong>；agent 再根據現在看到的東西選下一個動作。 介面就只有這樣。獎勵是一個數字，而且是 agent 唯一拿得到的「什麼叫比較好」的定義——其他所有它 相信的東西，都得自己算出來。</p>
-<p>當<strong>觀察就等於世界的狀態</strong>（沒有東西被藏起來，agent 對「我在哪」的認知跟世界自己的答案是同一 件事），這個迴圈就是一個 <strong>Markov decision process</strong>。今天就是這個設定。兩者不相等的時候—— 手上的撲克牌、看不到背後的機器人——agent 就得自己從歷史紀錄組出一個狀態，今天的保證也就不再 完整成立。</p>
+<h2>Agent 可以對一個世界「持有」什麼</h2>
+<p>Day 71 畫過這一切發生在裡面的那個迴圈：agent 送出一個動作，世界回傳觀察與獎勵，agent 再根據現在 看到的東西選下一個。今天新的地方是：<strong>觀察就等於世界的全部狀態</strong>，沒有東西被藏起來——而這正是 把那個迴圈變成一個 <strong>Markov decision process</strong> 的條件。</p>
 <p><strong>Markov</strong> 常被引用成「給定現在，未來與過去無關」。實用版更短：這一格加上這一個動作，就足以說 出接下來會發生什麼，所以走到這裡的那條路可以整個丟掉。這裡有一件事值得講明白：<strong>這是你所選的 那個「狀態」的性質，不是世界的性質</strong>。想像一個接咖啡訂單的機器人：如果它的獎勵只跟眼前這一杯 有關，那「目前這張訂單」就是一個 Markov 狀態；如果它還會因為清掉一堆還沒做的舊訂單而拿到獎 勵，那「目前這張訂單」就<strong>不再</strong>是 Markov 了——而解法不是換演算法，是把狀態做大一點，把那個 待辦堆也放進去。</p>
 <h3>Agent 可以持有的三種東西</h3>
 <p>同一個世界，agent 可以只持有三樣東西裡的任何一樣，而它手上有哪一樣，決定了它能做什麼：</p>

@@ -10,6 +10,12 @@ them costs against an exactly solved value function, the two seeding mistakes, w
 the batched rollout and its straggler tax, autoreset, and the time axis the collector has to
 keep.
 
+![img](https://github.com/KingRei/100DaysPython/blob/master/day%2071%20-%20environment%20interfaces%20and%20vectorized%20rollout/imgs/day71_loop.png?raw=true)
+
+Everything in reinforcement learning happens inside this loop. The agent sends one action;
+the world sends back five things, and those five are the entire interface every algorithm
+after this will ever see.
+
 ![img](https://github.com/KingRei/100DaysPython/blob/master/day%2071%20-%20environment%20interfaces%20and%20vectorized%20rollout/imgs/day71_overview.png?raw=true)
 
 Teaching a dog to sit works like this: it does something, you decide whether that deserved a

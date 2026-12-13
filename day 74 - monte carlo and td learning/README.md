@@ -9,6 +9,12 @@ different ways, what each method writes into `V`, the noise and the bias measure
 side, the step-size table that decides which one wins, n-step and TD(lambda), the eight
 episodes that get two different answers, and the two ways an episode breaks the method.
 
+![img](https://github.com/KingRei/100DaysPython/blob/master/day%2074%20-%20monte%20carlo%20and%20td%20learning/imgs/day74_backups.png?raw=true)
+
+Three ways to fill in the same update, with the part of the future each one actually
+looks at drawn underneath it, and the two axes they differ on: how many branches a
+backup covers, and how far ahead it reaches.
+
 ![img](https://github.com/KingRei/100DaysPython/blob/master/day%2074%20-%20monte%20carlo%20and%20td%20learning/imgs/day74_algorithm.png?raw=true)
 
 The figure above is the whole algorithm: what the learner is handed, the two control

@@ -28,6 +28,197 @@ def best_cell(rows, key):
     return min(r[key] for r in rows)
 
 
+def backups():
+    """The backup-diagram view: what each update actually looks at, the
+    formula that goes with it, and where the three sit on width x depth."""
+    fig, ax = canvas(13.0, 12.2, xlim=(0, 13.0), ylim=(0.15, 12.55))
+    text(ax, 6.5, 12.45, 'three updates, drawn as the part of the future each '
+         'one actually looks at', size=14.5)
+
+    def band(y, n, label):
+        text(ax, 0.42, y, '%d' % n, size=13, color=AMBER, ha='left')
+        text(ax, 0.95, y, label, size=12, color=AMBER, ha='left',
+             glowing=False)
+
+    def st(x, y, col, r=0.14):
+        """a state: an open circle, in Sutton's notation."""
+        ax.add_patch(Circle((x, y), r, facecolor='none', edgecolor=col,
+                            lw=1.4, zorder=5))
+
+    def act(x, y, col, r=0.075):
+        """an action: a filled dot."""
+        ax.add_patch(Circle((x, y), r, facecolor=col, edgecolor=col, lw=1.0,
+                            zorder=5))
+
+    def term(x, y, col, h=0.24):
+        ax.add_patch(Rectangle((x - h / 2, y - h / 2), h, h, facecolor=col,
+                               edgecolor=col, lw=1.0, zorder=5))
+        text(ax, x, y, 'T', size=8, color=NAVY, glowing=False)
+
+    def tree(cx, ytop, terminals=(), highlight=(), col=GREY_L):
+        """A two-ply tree, drawn inert: the only coloured thing is the part
+        of it the update actually reads."""
+        pts = {'root': (cx, ytop)}
+        for i, dx in enumerate((-0.65, 0.65)):
+            pts['a%d' % i] = (cx + dx, ytop - 0.50)
+        for i, dx in enumerate((-0.95, -0.35, 0.35, 0.95)):
+            pts['s%d' % i] = (cx + dx, ytop - 1.00)
+            pts['b%d' % i] = (cx + dx, ytop - 1.50)
+            pts['l%d' % i] = (cx + dx - 0.18, ytop - 2.00)
+            pts['r%d' % i] = (cx + dx + 0.18, ytop - 2.00)
+        edges = [('root', 'a0'), ('root', 'a1')]
+        edges += [('a%d' % (i // 2), 's%d' % i) for i in range(4)]
+        edges += [('s%d' % i, 'b%d' % i) for i in range(4)]
+        edges += [('b%d' % i, '%s%d' % (side, i))
+                  for i in range(4) for side in 'lr']
+        hl = set(highlight)
+        hl_nodes = {n for e in hl for n in e}
+        for u, v in edges:
+            on = (u, v) in hl
+            ax.plot([pts[u][0], pts[v][0]], [pts[u][1], pts[v][1]], '-',
+                    color=AMBER if on else col, lw=3.2 if on else 1.0,
+                    alpha=1.0 if on else 0.7, zorder=3 if on else 1)
+        st(*pts['root'], col=col)
+        for i in range(2):
+            act(*pts['a%d' % i], col=col)
+        for i in range(4):
+            st(*pts['s%d' % i], col=col, r=0.12)
+            act(*pts['b%d' % i], col=col)
+            for side in 'lr':
+                k = '%s%d' % (side, i)
+                if k in terminals:
+                    term(*pts[k], col=AMBER if k in hl_nodes else col)
+                else:
+                    st(*pts[k], col=col, r=0.10)
+
+    band(11.85, 1, 'the same line, three different things in the target')
+    cols = [(2.45, 'dynamic programming', TEAL,
+             ('V(s_t)  <-  E_pi[ r_(t+1) + gamma V(s_(t+1)) ]',
+              'the model turns the expectation into a sum'),
+             'every one-step branch, none of them walked',
+             'Day 73: no sampling anywhere'),
+            (6.50, 'Monte Carlo', CYAN,
+             ('V(s_t)  <-  V(s_t) + alpha [ G_t - V(s_t) ]',
+              'G_t is the return that actually happened'),
+             'one branch, all the way down to T',
+             'needs the episode to finish'),
+            (10.55, 'temporal difference', TEAL_L,
+             ('V(s_t)  <-  V(s_t)',
+              '  + alpha [ r_(t+1) + gamma V(s_(t+1)) - V(s_t) ]'),
+             'one branch, one step deep',
+             'one real reward, then its own guess')]
+    highlights = [[('root', 'a0'), ('root', 'a1')] +
+                  [('a%d' % (i // 2), 's%d' % i) for i in range(4)],
+                  [('root', 'a1'), ('a1', 's2'), ('s2', 'b2'), ('b2', 'r2')],
+                  [('root', 'a1'), ('a1', 's2')]]
+    terms = [(), ('r2',), ()]
+    for (cx, name, col, formula, caption, gloss), hl, tm in zip(cols,
+                                                                highlights,
+                                                                terms):
+        text(ax, cx, 11.45, name, size=11.8, color=col, glowing=False)
+        box(ax, cx - 1.95, 10.40, 3.90, 0.72, label=None, fill=NAVY,
+            edge=col, lw=1.4)
+        text(ax, cx, 10.93, formula[0], size=8.6, color=col, glowing=False)
+        text(ax, cx, 10.62, formula[1], size=8.2, color=GREY_L,
+             glowing=False)
+        tree(cx, 9.95, terminals=tm, highlight=hl)
+        text(ax, cx, 7.58, caption, size=10, color=AMBER, glowing=False)
+        text(ax, cx, 7.26, gloss, size=9.2, color=GREY_L, glowing=False)
+
+    # ================================================= 2. width x depth
+    band(6.75, 2, 'the two axes those three differ on')
+    x0, x1, y0, y1 = 4.30, 9.60, 2.95, 6.00
+    region(ax, x0, y0, x1 - x0, y1 - y0, label=None)
+    arrow(ax, (x0, y1 + 0.30), (x1, y1 + 0.30), color=RED, lw=1.6)
+    text(ax, (x0 + x1) / 2, 6.50, 'width of the backup: how many branches',
+         size=9.8, color=RED, glowing=False)
+    arrow(ax, (x0 - 0.40, y1), (x0 - 0.40, y0), color=TEAL, lw=1.6)
+    text(ax, x0 - 0.60, (y0 + y1) / 2 + 0.17, 'depth of the backup:',
+         size=9.8, color=TEAL, ha='right', glowing=False)
+    text(ax, x0 - 0.60, (y0 + y1) / 2 - 0.17, 'how far ahead it looks',
+         size=9.8, color=TEAL, ha='right', glowing=False)
+
+    def mini_chain(cx, cy, n, col, end_terminal):
+        for i in range(n):
+            y = cy - i * 0.42
+            st(cx, y, col, r=0.095)
+            act(cx, y - 0.21, col, r=0.055)
+            ax.plot([cx, cx], [y - 0.095, y - 0.325], '-', color=col, lw=1.0)
+        if end_terminal:
+            term(cx, cy - n * 0.42, col, h=0.17)
+        else:
+            st(cx, cy - n * 0.42, col, r=0.095)
+
+    def mini_fan(cx, cy, col, end_terminal):
+        st(cx, cy, col, r=0.095)
+        for dx in (-0.38, 0.38):
+            act(cx + dx, cy - 0.30, col, r=0.055)
+            ax.plot([cx, cx + dx], [cy - 0.095, cy - 0.26], '-', color=col,
+                    lw=1.0)
+            for ddx in (-0.19, 0.19):
+                ax.plot([cx + dx, cx + dx + ddx], [cy - 0.34, cy - 0.62], '-',
+                        color=col, lw=1.0)
+                if end_terminal:
+                    term(cx + dx + ddx, cy - 0.68, col, h=0.17)
+                else:
+                    st(cx + dx + ddx, cy - 0.68, col, r=0.095)
+
+    mini_chain(5.10, 5.65, 1, TEAL_L, False)
+    text(ax, 5.10, 4.98, 'TD(0)', size=10.5, color=TEAL_L, glowing=False)
+    mini_fan(8.70, 5.65, TEAL, False)
+    text(ax, 8.70, 4.76, 'dynamic programming', size=10.5, color=TEAL,
+         glowing=False)
+    mini_chain(5.10, 4.40, 3, CYAN, True)
+    text(ax, 5.42, 3.72, 'Monte Carlo', size=10.5, color=CYAN, ha='left',
+         glowing=False)
+    mini_fan(8.70, 4.05, GREY_L, True)
+    text(ax, 8.70, 3.14, 'exhaustive search', size=10.5, color=GREY_L,
+         glowing=False)
+    text(ax, x0 - 0.60, 3.58, 'n-step and TD(lambda) sit', size=9.4,
+         color=AMBER, ha='right', glowing=False)
+    text(ax, x0 - 0.60, 3.32, 'on the left edge, between', size=9.4,
+         color=AMBER, ha='right', glowing=False)
+    text(ax, x0 - 0.60, 3.06, 'TD(0) and Monte Carlo', size=9.4, color=AMBER,
+         ha='right', glowing=False)
+    text(ax, 10.00, 4.85, 'only the right-hand column\nneeds a model; only '
+         'the\nbottom row needs the\nepisode to finish', size=9.6,
+         color=GREY_L, ha='left', glowing=False)
+
+    # ================================================= 3. what it costs
+    band(2.40, 3, 'what that choice costs, measured on the same episodes')
+    sp = SPREAD_GRID
+    best_n = min((r for r in NSTEP if r['n'] != 'whole episode'),
+                 key=lambda r: r['rms'])
+    best_lam = min(LAMS, key=lambda r: r['rms'])
+    cards = [('dynamic programming', TEAL, 'exact, nothing is sampled',
+              'V(start) = %.4f, the number the' % sp['true_value'],
+              'other two are aiming at'),
+             ('Monte Carlo', CYAN, 'unbiased, %.1fx noisier per update'
+              % sp['std_ratio'],
+              'target spread %.4f against' % sp['mc_target_std'],
+              'TD(0) at %.4f' % sp['td_target_std']),
+             ('temporal difference', TEAL_L, 'biased while V is wrong, quiet',
+              'the best of both is in between:',
+              'n = %d, lambda = %.1f' % (best_n['n'], best_lam['lambda']))]
+    for i, (name, col, l1, l2, l3) in enumerate(cards):
+        x = 0.95 + i * 3.90
+        box(ax, x, 1.00, 3.60, 1.12, label=None, fill=NAVY, edge=col, lw=1.4)
+        text(ax, x + 0.20, 1.86, name, size=10.8, color=col, ha='left',
+             glowing=False)
+        text(ax, x + 0.20, 1.58, l1, size=9.2, color=col, ha='left',
+             glowing=False)
+        text(ax, x + 0.20, 1.34, l2, size=9.2, color=GREY_L, ha='left',
+             glowing=False)
+        text(ax, x + 0.20, 1.12, l3, size=9.2, color=GREY_L, ha='left',
+             glowing=False)
+    text(ax, 6.5, 0.60, 'the model buys exactness, the whole episode buys '
+         'honesty, one step buys quiet - and you only ever get two of them',
+         size=10.4, color=GREY_L, glowing=False)
+    text(ax, 6.5, 0.26, 'everything in Part 10 after today is a choice of '
+         'width and depth', size=12, color=CYAN)
+    save(fig, os.path.join(HERE, 'day74_backups.png'))
+
+
 def algorithm():
     """The algorithm itself: what the learner is handed, the two control
     flows it can run over the same episodes, and the knob between them."""
@@ -457,6 +648,7 @@ def fig5():
 
 
 if __name__ == '__main__':
+    backups()
     algorithm()
     overview()
     fig0()
@@ -465,4 +657,4 @@ if __name__ == '__main__':
     fig3()
     fig4()
     fig5()
-    print('wrote 8 figures')
+    print('wrote 9 figures')

@@ -74,6 +74,65 @@ def draw_path(ax, to_xy, path, color, lw=2.0):
     ax.plot(*to_xy(path[0]), 'o', color=color, ms=5, zorder=6)
 
 
+def loop():
+    """The lead figure: the one loop everything in this part of the series
+    sits in, with the wires labelled as the interface that carries them."""
+    fig, ax = canvas(13.0, 7.5, xlim=(0, 13.0), ylim=(0.55, 8.05))
+    text(ax, 6.5, 7.95, 'one action out, five things back - and that is the '
+         'entire interface between an algorithm and a world', size=14)
+
+    # the two boxes
+    box(ax, 1.15, 5.95, 3.60, 1.10, label=None, fill=NAVY, edge=CYAN, lw=1.8)
+    text(ax, 2.95, 6.69, 'the agent', size=12.5, color=CYAN, glowing=False)
+    text(ax, 2.95, 6.33, 'a policy, and later a learner', size=9.6,
+         color=GREY_L, glowing=False)
+    box(ax, 8.25, 5.95, 3.60, 1.10, label=None, fill=NAVY, edge=TEAL_L,
+        lw=1.8)
+    text(ax, 10.05, 6.69, 'the world', size=12.5, color=TEAL_L,
+         glowing=False)
+    text(ax, 10.05, 6.33, 'env.step(action)', size=9.6, color=GREY_L,
+         glowing=False)
+
+    # action, across the top
+    arrow(ax, (4.75, 6.82), (8.23, 6.82), color=AMBER, lw=2.0)
+    text(ax, 6.50, 7.08, 'action', size=11, color=AMBER, glowing=False)
+    text(ax, 6.50, 7.36, 'the one thing the agent controls', size=9.6,
+         color=GREY_L, glowing=False)
+
+    # the five-tuple, back along the bottom
+    arrow(ax, (8.25, 6.20), (4.77, 6.20), color=TEAL, lw=2.0)
+    text(ax, 6.50, 5.90, 'obs, reward, terminated, truncated, info', size=11,
+         color=TEAL, glowing=False)
+
+    rows = [('obs', 'what the policy is allowed to see next', CYAN),
+            ('reward', 'one number, and the only definition of "better" '
+             'there is', RED),
+            ('terminated', 'the world itself ended the episode - there is no '
+             'future to value', TEAL_L),
+            ('truncated', 'the clock ended it instead - the future is still '
+             'there, unmeasured', AMBER),
+            ('info', 'everything that is not part of the decision problem', GREY_L)]
+    for i, (name, gloss, col) in enumerate(rows):
+        y = 5.10 - i * 0.52
+        box(ax, 1.15, y - 0.20, 2.30, 0.44, label=None, fill=NAVY, edge=col,
+            lw=1.3)
+        text(ax, 2.30, y, name, size=10.2, color=col, glowing=False)
+        text(ax, 3.65, y, gloss, size=10, color=GREY_L, ha='left',
+             glowing=False)
+
+    text(ax, 6.5, 2.14, 'those last two are one line apart and mean opposite '
+         'things: merging them into a single `done` costs %.0fx the value '
+         'error here' % (TRUNC[0]['err_bug'] / TRUNC[0]['err_correct']),
+         size=10.4, color=AMBER, glowing=False)
+    text(ax, 6.5, 1.78, 'when the observation is the whole state of the world '
+         '- nothing hidden - this loop is a Markov decision process, and '
+         'everything that follows assumes it', size=10.4, color=TEAL_L,
+         glowing=False)
+    text(ax, 6.5, 1.14, 'none of this is learning, and all of it changes the '
+         'answer the learning arrives at', size=12.5, color=CYAN)
+    save(fig, os.path.join(HERE, 'day71_loop.png'))
+
+
 def overview():
     """One picture for the whole article: what comes out, and what goes in."""
     fig, ax = canvas(12.6, 6.9, xlim=(0, 12.6), ylim=(0.95, 7.6))
@@ -364,5 +423,6 @@ def fig4():
 
 
 if __name__ == '__main__':
+    loop()
     overview(); fig0(); fig1(); fig2(); fig3(); fig4()
-    print('wrote 6 figures')
+    print('wrote 7 figures')
