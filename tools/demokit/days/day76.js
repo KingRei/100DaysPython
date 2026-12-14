@@ -402,7 +402,7 @@ function extraFrames(){
       PER.forEach((r, i) => {
         const y = 1.55 + i * .85;
         const best = Math.min.apply(null, PER.map(q => q['median rms']));
-        const col = r['rms vs Q*'] === best ? COL.tealL : COL.grey;
+        const col = r['median rms'] === best ? COL.tealL : COL.grey;
         sh.push(fitT(4.35, y + .28, r.sampling, {anchor:'end', c:col, fs:.25}));
         const w = Math.max(.10, 3.0 * r['median rms'] / Math.max.apply(null, PER.map(q => q['median rms'])));
         sh.push(S.r(4.50, y, w, .52, r['median rms'] === best ? 'ok' : 'idle', null));
@@ -431,9 +431,9 @@ function extraFrames(){
               ? [{lbl:'pinned', chips:[chip(F2(DUEL[0]['mean (V head - mean_a Q)']), 'ok')]},
                  {lbl:'loose', chips:[chip(F2(DUEL[1]['mean (V head - mean_a Q)']), 'bad')]},
                  {lbl:'drift', chips:[chip(F2(DUEL[1]['spread of that over seeds']), 'bad')]}]
-              : [{lbl:'uniform', chips:[chip(F2(PER[0]['rms vs Q*']), 'ok')]},
-                 {lbl:'prioritised', chips:[chip(F2(PER[1]['rms vs Q*']), 'idle')]},
-                 {lbl:'no IS weights', chips:[chip(F2(PER[2]['rms vs Q*']), 'idle')]}],
+              : [{lbl:'uniform', chips:[chip(F2(PER[0]['median rms']), 'ok')]},
+                 {lbl:'prioritised', chips:[chip(F2(PER[1]['median rms']), 'idle')]},
+                 {lbl:'no IS weights', chips:[chip(F2(PER[2]['median rms']), 'idle')]}],
             msg:duel
               ? (k === 0
                  ? {zh:'把 Q 拆成「這一格值多少」加上「每個動作比平均好多少」。問題是這個拆法不唯一：V 加 5、每個 A 減 5，Q 一模一樣。減掉平均就把它釘住了——而那一欄的 0.00 是**公式造成的，不是學出來的**。',
@@ -533,8 +533,8 @@ const DAY_META = {
     {id:'ablation', label:{zh:'一次加一個零件', en:'one repair at a time'},
      stage:{zh:'對著精確的 Q* 打分', en:'scored against the exact Q*'},
      view:VIEW, code:CODE_ABL, build:ablFrames,
-     idea:{zh:'target network 是這裡唯一真正的分水嶺：' + F0(ABLBY['+ replay buffer']['rms vs Q*']) + ' → ' + F2(ABLBY['+ target network']['rms vs Q*']) + '。',
-           en:'The target network is the only real step here: ' + F0(ABLBY['+ replay buffer']['rms vs Q*']) + ' to ' + F2(ABLBY['+ target network']['rms vs Q*']) + '.'},
+     idea:{zh:'先讀「炸開」那一欄：' + ABLBY['plain Q-learning, no replay, no target']['runs over 50'] + ' → ' + ABLBY['+ replay buffer']['runs over 50'] + ' → ' + ABLBY['+ target network']['runs over 50'] + '（共 ' + SEEDS + ' 次）。',
+           en:'Read the blow-up column first: ' + ABLBY['plain Q-learning, no replay, no target']['runs over 50'] + ' then ' + ABLBY['+ replay buffer']['runs over 50'] + ' then ' + ABLBY['+ target network']['runs over 50'] + ' of ' + SEEDS + '.'},
      legend:[['#3fe0dd', {zh:'誤差小', en:'small error'}], ['#ff5c5c', {zh:'誤差上百', en:'error in the hundreds'}]]},
     {id:'over', label:{zh:'高估', en:'overestimation'},
      stage:{zh:'max 又一次相信雜訊', en:'the max believing noise again'},

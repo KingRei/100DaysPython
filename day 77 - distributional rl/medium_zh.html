@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>Day 77 — Distributional RL：學整個報酬分布，而不只是它的平均</title>
+<style>
+body   { max-width: 46rem; margin: 3rem auto; padding: 0 1.5rem;
+         font-family: Georgia, 'Times New Roman', serif; font-size: 20px;
+         line-height: 1.7; color: #191919; background: #fff; }
+h1     { font-size: 2.1em; line-height: 1.2; margin: 0 0 .6em; }
+h2     { font-size: 1.5em; line-height: 1.3; margin: 1.8em 0 .4em; }
+h3     { font-size: 1.2em; margin: 1.5em 0 .3em; }
+p      { margin: 0 0 1.2em; }
+a      { color: #191919; }
+img    { max-width: 100%; display: block; margin: 1.6em auto; }
+pre    { background: #f2f2f2; border-radius: 4px; padding: 1em 1.2em;
+         overflow-x: auto; font-size: 15px; line-height: 1.5;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; }
+code   { background: #f2f2f2; padding: .1em .35em; border-radius: 3px;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; font-size: .85em; }
+pre code { background: none; padding: 0; font-size: inherit; }
+blockquote { border-left: 3px solid #191919; margin: 0 0 1.2em; padding-left: 1.2em;
+             font-style: italic; }
+hr     { border: none; border-top: 1px solid #ddd; margin: 2.5em 0; }
+li     { margin: .3em 0; }
+</style>
+</head>
+<body>
+<h1>Day 77 — Distributional RL：學整個報酬分布，而不只是它的平均</h1>
+<p>程式碼：<a href="https://github.com/KingRei/100DaysPython/tree/master/day%2077%20-%20distributional%20rl">day 77 on GitHub</a></p>
+<p><em>100 Days of Python - day 77</em></p>
+<p>回家有兩條路可以開。一條快，但要經過一個會塞的路口；另一條慢，但從來不塞。兩條我都開過夠多次， 知道它們平均起來花的時間差不多——而我還是走慢的那條，因為我買的根本不是「平均差不多」。我買的是 「不要每五個早上就有一個，整整遲到四十分鐘」。</p>
+<p>到目前為止這個系列裡的每一個演算法，都分不出這兩條路的差別。這就是今天要處理的事。</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2077%20-%20distributional%20rl/imgs/day77_algorithm.png">
+<p>上面那張圖就是今天的全貌：同一條 Bellman 更新式，左邊可以放三種不同的東西——一個數字、一張釘在 網格上的直方圖，或是一排分位數。</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2077%20-%20distributional%20rl/imgs/day77_overview.png">
+<p>同一天換成一張計分表：三張表各自存什麼、各自要付什麼代價，以及一開始那個問題。</p>
+<h2>它在強化學習裡的位置</h2>
+<p>Day 76 每個 (state, action) 存一個數字：<code>Q(s, a)</code>，也就是報酬的平均。今天那個數字變成一整個 分布 <code>Z(s, a)</code>，而更新式的形狀幾乎沒變：</p>
+<pre><code>Z(s, a)  &lt;-  r  +  gamma * Z(s&#x27;, a&#x27;)</code></pre>
+<p>把下一個狀態的整個分布讀進來，乘上 <code>gamma</code> 縮一下，再照獎勵平移。就這樣。變的是<strong>左邊那個東西 要怎麼存</strong>，而 <strong>C51 與 QR-DQN 正好是這個問題的兩個相反答案</strong>：C51 把值釘死、去學機率；QR-DQN 把機率釘死、去學值。</p>
+<p>今天的世界是兩條回家的路，小到可以用一次反向傳遞把精確的報酬分布直接寫下來。下面所有學出來的 東西，都是對著那個真值打分，而不是對著另一個估計值。</p>
+<h2>一個數字答不了的問題</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2077%20-%20distributional%20rl/imgs/day77_0.png">
+<pre><code>走快的那條   {-43: 0.1, -35: 0.1, -10: 0.4, -8: 0.4}
+走慢的那條   {-16: 0.5, -14: 0.5}</code></pre>
+<pre><code>從起點出發  平均   最糟  P(比 -20 更糟)  CVaR 20%
+----------  -----  ----  --------------  --------
+走快的那條  -15.0  -43   0.20            -39.0
+走慢的那條  -15.0  -16   0.00            -16.0</code></pre>
+<p>兩條路的平均<strong>一模一樣</strong>。不是接近，是刻意設計成完全相等。所以 Q-learning 對這兩條路完全無差異， 而每天早上你開哪一條，是 argmax 碰到平手時的拆解規則決定的。但這兩個分布的<strong>形狀</strong>差得不能再 多：一個只有相差 2 的兩個結果，另一個有十分之一的機率掉到 -35 以下、再十分之一剛好是 -35。</p>
+<p>拿 60,000 次抽樣回合來對，任何一個原子的機率差距最大只有 0.0006。精確答案是真的精確，後面才有 東西可以打分。</p>
+<h2>讓分位數成為分位數的，是損失函數的形狀</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2077%20-%20distributional%20rl/imgs/day77_1.png">
+<p>在講演算法之前，先講一個零件。拿同一批 4,000 個報酬，用不同的損失各配一個數字：</p>
+<pre><code>tau   平方誤差配出  pinball 配出  真正的分位數
+----  ------------  ------------  ------------
+0.05  -15.02        -42.99        -43.00
+0.15  -15.02        -34.98        -35.00
+0.50  -15.02        -9.94         -10.00
+0.75  -15.02        -8.06         -8.00
+0.95  -15.02        -8.00         -8.00</code></pre>
+<p>先讀第二欄：<strong>每一列都是同一個數字</strong>。平方誤差只有一個最小值，而它就是平均（這裡是 -15.02，真值 -15.00），不管你跟它要的是哪個 <code>tau</code>。問得再客氣也沒用。</p>
+<pre><code>def pinball(u, tau):
+    return u * (tau - (1.0 if u &lt; 0 else 0.0))</code></pre>
+<p>這一行把「低估」罰 <code>tau</code>、把「高估」罰 <code>1 - tau</code>。這個不對稱就是全部的機制：它把最小值移到 「底下剛好有 <code>tau</code> 那麼多機率」的那一點。QR-DQN 做的每一件事都建在這上面。</p>
+<h2>C51：把值釘在網格上，動的是機率</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2077%20-%20distributional%20rl/imgs/day77_2.png">
+<p>C51 先固定一排值（atom），再去學每一個 atom 上的機率。每次更新後，目標分布都要被放回那排格點 上，這一步叫投影：</p>
+<pre><code>atom 數  間距   它報出的平均  Wasserstein-1  Cramér
+-------  -----  ------------  -------------  ------
+5        10.25  -15.0         3.395          1.057
+11       4.10   -15.0         0.928          0.474
+21       2.05   -15.0         0.292          0.230
+51       0.82   -15.0         0.293          0.233</code></pre>
+<p>「平均」那一欄是好消息：每個原子會被分給左右兩個格點，比例剛好讓平均留在原地，所以不管格點多 疏多密，平均都還是精確的，只有形狀被磨鈍。</p>
+<p>接下來是那行會安靜毀掉答案的程式：</p>
+<pre><code>v = min(max(v, z[0]), z[-1])      # 超過兩端的東西，被夾到端點上</code></pre>
+<pre><code>最低的 atom  有涵蓋真正的最糟嗎  快的看起來值  慢的看起來值  它會選
+-----------  ------------------  ------------  ------------  ----------
+-43          有                  -15.0         -15.0         擲硬幣
+-34          沒有                -14.0         -15.0         走快的那條
+-30          沒有                -13.2         -15.0         走快的那條
+-24          沒有                -12.0         -15.0         走快的那條</code></pre>
+<p>下界設在 -30，就等於把 -43 的那個早上改成 -30。走快的那條憑空多賺了 <strong>1.8</strong>，平手變成「它 比較好」，而它報出來的最糟情況，剛好就是你自己打的那個數字——跟世界做過什麼無關。同時那張直方圖 <strong>加起來仍然是 1</strong>。沒有錯誤訊息、沒有警告，也沒有任何方式能從輸出看出 support 設短了。你只能 一開始就設對。</p>
+<h2>QR-DQN：把機率釘成 1/N，動的是值</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2077%20-%20distributional%20rl/imgs/day77_3.png">
+<p>把 C51 裡外翻過來：每個機率固定成 <code>1/N</code>，要學的變成那 N 個值的位置。沒有 support 就沒有東西會 被夾掉——這是 QR 相對 C51 最乾淨的一個好處。</p>
+<pre><code>u = targets[None, :] - theta[s, a][:, None]      # (i, j)
+d = np.clip(u, -kappa, kappa)                    # Huber derivative
+w = np.abs(taus[:, None] - (u &lt; 0).astype(float))
+theta[s, a] += alpha_k * (w * d / kappa).mean(axis=1)
+theta[s, a].sort()                 # quantiles are non-decreasing</code></pre>
+<p>但 <code>kappa</code> 不是一個免費的「穩健性升級」。這裡真正的分位數是 -43（最低）、-10（中間）、-8（最高）：</p>
+<pre><code>kappa  最低    中間    最高   那九個「好結果」分位數離最近的真實值多遠  Wasserstein-1
+-----  ------  ------  -----  ----------------------------------------  -------------
+0.10   -42.87  -9.91   -8.06  0.09                                      0.676
+0.25   -42.67  -9.76   -8.16  0.23                                      0.791
+1.00   -41.81  -9.44   -8.62  0.61                                      1.172
+4.00   -37.99  -10.96  -9.16  1.08                                      2.450</code></pre>
+<p>在 <code>kappa</code> 寬的那條帶子裡，這個損失<strong>就是</strong>平方誤差——而平方誤差回傳什麼，我們上一節剛確認過。 所以每個分位數會停在「它附近那些結果的某種加權平均」上，而不是停在世界真的產生過的某個值上。</p>
+<p>我原本以為：只要 <code>kappa</code> 大過兩個好早上之間的 2.0，它們就會被報成同一個數字。<strong>事實不是這樣</strong>， 而這裡值得講精確一點。十一個分位數裡有九個本來該落在那兩個結果上；它們不會擠成一團，而是 <strong>攤成一道斜坡</strong>。第五欄就是在量這件事：那九個離最近的真實值的平均距離，從 <code>kappa = 0.1</code> 的 0.09 一路長到 <code>kappa = 4</code> 的 1.08。<strong>2.0 那裡沒有任何門檻</strong>——<code>kappa = 1</code> 的時候偏移就已經看得 到了。穩健性是連續地在付錢，付的就是你本來想看清楚的那個解析度。</p>
+<h2>同樣的經驗，三張不同的表</h2>
+<p>6,000 回合、11 個 atom 或分位數，走快的那條：</p>
+<pre><code>               真值   一個數字 (TD)  C51     QR
+-------------  -----  -------------  ------  ------
+平均           -15.0  -15.12         -15.12  -14.39
+CVaR 20%       -39.0  —              -38.85  -34.74
+Wasserstein-1  0      —              1.86    1.38</code></pre>
+<p>三張表都把平均學回來了。差別在第二列——只存一個數字的那張表，那一格根本不存在。</p>
+<p>走慢的那條（我差點因為它比較無聊而不放）把兩個分布方法的排名反過來：C51 把它的 CVaR 讀成 -19.32 （真值 -16.0），QR 讀成 -15.34；W1 則是 QR 的 0.77 對 C51 的 1.98。<strong>沒有哪一個方法兩條路都贏</strong>， 只放一列會讓人以為有。</p>
+<p>有一個結果不該被含糊帶過：</p>
+<pre><code>n   C51 的地板  C51 學完  QR 的地板  QR 學完  QR 給 5 倍資料
+--  ----------  --------  ---------  -------  --------------
+5   3.395       4.701     0.800      1.332    1.344
+11  0.928       1.858     0.600      1.383    1.213
+21  0.292       0.846     0.314      1.984    1.015
+51  0.293       0.635     0.129      2.014    1.375</code></pre>
+<p>「地板」那兩欄是<strong>完全不學習</strong>時各自能做到的最好：精確分布投影到 n 個 atom，以及它精確的 n 個 分位數摘要。</p>
+<p>C51 隨解析度變好，而且一直待在自己的地板之上，完全合理。QR 在這裡卻隨解析度<strong>變差</strong>——我第一個 反應是怪預算。五倍資料確實有用：21 個分位數從 1.98 掉到 1.01；但 1.01 仍然是 QR 自己地板 0.31 的 <strong>3.2 倍</strong>，所以大部分的差距不是預算。換一個東西才找得到它：</p>
+<pre><code>kappa  回合數  Wasserstein-1
+-----  ------  -------------
+1.0    6,000   1.984
+1.0    30,000  1.015
+0.1    6,000   1.534
+0.1    30,000  0.489</code></pre>
+<p>在這個解析度上，把 Huber 寬度從 1.0 降到 0.1，買到的比五倍資料還多。<strong>剩下的主要是上一節那個 偏差</strong>。分位數當然也不是免費的——每一個都是一個要學的數字，固定預算下它們在搶同一批回合——但在 這裡，偏差是比較大的那一半。</p>
+<h2>風險只是把你已經有的數字重新加權</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2077%20-%20distributional%20rl/imgs/day77_4.png">
+<p>CVaR 在 <code>alpha</code> 的定義是「最糟的那 <code>alpha</code> 的結果取平均」——而一旦你有一排分位數，它就只是「把 <code>alpha</code> 以下那幾個取平均」。</p>
+<pre><code>alpha  精確：快 / 慢  精確的選擇  學出來：快 / 慢  學出來的選擇
+-----  -------------  ----------  ---------------  ------------
+0.05   -43.0 / -16.0  走慢的那條  -42.04 / -15.61  走慢的那條
+0.10   -43.0 / -16.0  走慢的那條  -41.31 / -15.53  走慢的那條
+0.20   -39.0 / -16.0  走慢的那條  -34.52 / -15.43  走慢的那條
+0.50   -21.6 / -16.0  走慢的那條  -19.74 / -15.26  走慢的那條
+1.00   -15.0 / -15.0  擲硬幣      -14.38 / -15.02  走快的那條</code></pre>
+<p><strong>這幾列中間什麼都沒有重新訓練。</strong> 它們是同一張表的五種讀法，所以「要多小心」不再是訓練時的 決定，而變成一個隨時能轉的旋鈕。而且在任何程度的謹慎之下，走快的那條都不會比較好：把 alpha 整個 掃一遍，找不到任何一個讓它嚴格勝出的位置。兩條線<strong>不是交叉，是在最右端碰在一起</strong>——那就是平均 本身，在那裡它也只是打平。</p>
+<p>另外值得注意：<strong>學出來的那張表</strong>在任何一個謹慎的 agent 真的會用的 alpha 上，都做了同樣的決定。 只有最後一列不同，而那一列它是在兩個「本來應該相等」的數字之間選，一點點誤差就決定了結果。 分布要「準到可以拿來做決定」，遠比「準到可以稱為精確」來得早。</p>
+<p>還有一行，因為這是手算時最容易弄錯的地方：在離散分布上，<code>alpha</code> 的切點通常會落在某個原子<strong>中間</strong>， 那個原子必須被切開。改成「把最糟的 k 個樣本平均」的話，你算出來的其實是「原子邊界剛好落在哪個 比例」的那個 CVaR。</p>
+<h2>那它有沒有讓平均變準？</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2077%20-%20distributional%20rl/imgs/day77_5.png">
+<p>起點的平均誤差絕對值，8 個 seed × 兩條路：</p>
+<pre><code>表             中位數 \  誤差\         平均 \  誤差\    sem  最糟  誤差是否全部同號
+-------------  --------  -----  -----  ------  -----    ---  ----  ----------------
+一個數字 (TD)  0.085     0.142  0.040  0.584   否
+C51            0.071     0.153  0.043  0.621   否
+QR             0.298     0.552  0.130  1.350   是</code></pre>
+<p>沒有。C51 跟純 TD <strong>分不出來</strong>——它在平均上名目輸一點、在中位數上名目贏一點，「分不出來」長的就是 這個樣子。QR 則<strong>明顯更差</strong>，而最後一欄說明是哪一種差：它十六個誤差<strong>全部同號</strong>，所以那是偏差 不是運氣不好。一排用 Huber 配出來的分位數取平均，本來就不是一個無偏的平均。以 seed 配對來看 （同一個 seed 的兩條路並不獨立），QR 減 TD 是 0.41、標準誤 0.08。（這張表用的是 n = 21；上面 那張表用的是 n = 11，所以那裡的 -14.39 跟這裡的誤差不是同一個量測。）</p>
+<p>我想把這句話的邊界講清楚：<strong>在表格上，分布是多出來的資訊，不是一個更好的估計器</strong>。讓這些方法 出名的深度 RL 結果是在網路上跑的，那裡更豐富的目標同時也是一組共用權重的更豐富訓練訊號——那是 另一個主張，而且不是一個表格版的檔案測得出來的。</p>
+<h2>四個不會報錯的壞法</h2>
+<p><strong>support 不夠長。</strong> 它把尾巴刪掉、把平均挪走、把決定翻過來——而每一張印出來的直方圖加起來都還是 1。</p>
+<p><strong>Huber 寬度大過你在乎的那些間距。</strong> <code>kappa = 4</code> 時，本來該落在兩個好早上的那些分位數，平均離 最近的那一個有 1.08 遠（<code>kappa = 0.1</code> 時只有 0.09）。</p>
+<p><strong>拿「最糟的 k 個樣本」算 CVaR。</strong> 切點落在原子中間，那個原子要切開。</p>
+<p><strong>期待它給你更準的平均。</strong> 只看平均的 benchmark 會把這些方法顯示成四捨五入誤差甚至更糟——而它在 那一點上是對的，在其他每一點上都是錯的。</p>
+<h2>真實世界裡長什麼樣</h2>
+<p>這件事不再只是好奇心的地方，是任何「壞情況不只是數字小一點，而是另一種事件」的場合：一台不能 撞到東西的車、一個不能爆掉的投資組合、一張不能停電的電網。「平均結果是多少」跟「壞的時候有多壞」 是兩個不同的問題，而只有其中一個塞得進一個數字。一旦那排分位數存在，第二個問題就只是第一個問題 的一個切片——後面談受限與風險敏感控制時，掛的正是這個鉤子。</p>
+<p>可以直接跑的模組、notebook，以及一頁把上面全部動起來的互動頁面都在 repo 裡： <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2077%20-%20distributional%20rl">day 77 on GitHub</a></p>
+</body>
+</html>

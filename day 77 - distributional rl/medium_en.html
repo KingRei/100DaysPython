@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Distributional RL: learning the whole spread of outcomes, not just the average</title>
+<style>
+body   { max-width: 46rem; margin: 3rem auto; padding: 0 1.5rem;
+         font-family: Georgia, 'Times New Roman', serif; font-size: 20px;
+         line-height: 1.7; color: #191919; background: #fff; }
+h1     { font-size: 2.1em; line-height: 1.2; margin: 0 0 .6em; }
+h2     { font-size: 1.5em; line-height: 1.3; margin: 1.8em 0 .4em; }
+h3     { font-size: 1.2em; margin: 1.5em 0 .3em; }
+p      { margin: 0 0 1.2em; }
+a      { color: #191919; }
+img    { max-width: 100%; display: block; margin: 1.6em auto; }
+pre    { background: #f2f2f2; border-radius: 4px; padding: 1em 1.2em;
+         overflow-x: auto; font-size: 15px; line-height: 1.5;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; }
+code   { background: #f2f2f2; padding: .1em .35em; border-radius: 3px;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; font-size: .85em; }
+pre code { background: none; padding: 0; font-size: inherit; }
+blockquote { border-left: 3px solid #191919; margin: 0 0 1.2em; padding-left: 1.2em;
+             font-style: italic; }
+hr     { border: none; border-top: 1px solid #ddd; margin: 2.5em 0; }
+li     { margin: .3em 0; }
+</style>
+</head>
+<body>
+<h1>Distributional RL: learning the whole spread of outcomes, not just the average</h1>
+<p>Code: <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2077%20-%20distributional%20rl">day 77 on GitHub</a></p>
+<p><em>100 Days of Python - day 77</em></p>
+<p>There are two ways I can drive home. One is quick and goes past a junction that jams; the other is slower and never does. I have driven both enough times to know they cost me about the same on average - and I still take the slow one, because &quot;about the same on average&quot; is not what I am buying. What I am buying is not being the person who arrives forty minutes late to something, one morning in five.</p>
+<p>Every algorithm in this series so far would be unable to tell those two routes apart. That is today&#x27;s subject.</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2077%20-%20distributional%20rl/imgs/day77_algorithm.png">
+<p>The figure above is the whole day: the same Bellman update, and three different things you could keep on the left of it - one number, a histogram on a grid, or a row of quantiles.</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2077%20-%20distributional%20rl/imgs/day77_overview.png">
+<p>And the same day as a scorecard: what each of the three tables holds, what it costs, and the question that started the whole thing.</p>
+<h2>Where this sits in reinforcement learning</h2>
+<p>Day 76 kept one number per (state, action): <code>Q(s, a)</code>, the mean return. Today that number becomes a whole distribution, <code>Z(s, a)</code>, and the update barely changes shape:</p>
+<pre><code>Z(s, a)  &lt;-  r  +  gamma * Z(s&#x27;, a&#x27;)</code></pre>
+<p>Read the whole next distribution, scale it by <code>gamma</code>, slide it along by the reward. That is it. What changes is what you have to store on the left, and <strong>C51 and QR-DQN are two opposite answers to that one question</strong>: C51 fixes the values and learns the probabilities, QR-DQN fixes the probabilities and learns the values.</p>
+<p>The world today is two routes home, small enough that the exact return distribution can be written down by hand in one backward pass. Everything learned below is scored against that, not against another estimate.</p>
+<h2>The question a single number cannot answer</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2077%20-%20distributional%20rl/imgs/day77_0.png">
+<pre><code>the fast road   {-43: 0.1, -35: 0.1, -10: 0.4, -8: 0.4}
+the slow road   {-16: 0.5, -14: 0.5}</code></pre>
+<pre><code>from the start  mean   worst case  P(worse than -20)  CVaR at 20%
+--------------  -----  ----------  -----------------  -----------
+the fast road   -15.0  -43         0.20               -39.0
+the slow road   -15.0  -16         0.00               -16.0</code></pre>
+<p>Their averages are <strong>identical</strong>. Not close - identical, by construction. So Q-learning is exactly indifferent between them, and which one it drives every morning is decided by whatever the argmax does with a tie. The two distributions, meanwhile, could hardly differ more: one has two outcomes two apart, the other puts a tenth of its mass below -35 and another tenth on it.</p>
+<p>Against 60,000 sampled episodes, the largest gap in any atom&#x27;s probability is 0.0006. The exact answer is genuinely exact, which is what makes the rest of this scoreable.</p>
+<h2>What makes a quantile a quantile is the shape of the loss</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2077%20-%20distributional%20rl/imgs/day77_1.png">
+<p>Before any of the algorithms, one piece of machinery. Fit a single number to the same 4,000 returns under different losses:</p>
+<pre><code>tau   squared error fits  pinball fits  the true quantile
+----  ------------------  ------------  -----------------
+0.05  -15.02              -42.99        -43.00
+0.15  -15.02              -34.98        -35.00
+0.50  -15.02              -9.94         -10.00
+0.75  -15.02              -8.06         -8.00
+0.95  -15.02              -8.00         -8.00</code></pre>
+<p>Read the second column first: <strong>it is the same number on every row</strong>. A squared error has one minimiser and it is the mean (-15.02 here, against a true -15.00), no matter what <code>tau</code> you asked it for. Asking politely does not help.</p>
+<pre><code>def pinball(u, tau):
+    return u * (tau - (1.0 if u &lt; 0 else 0.0))</code></pre>
+<p>That one line charges <code>tau</code> for being under and <code>1 - tau</code> for being over. The asymmetry is the entire mechanism: it moves the minimiser to the point with <code>tau</code> of the mass below it. Everything QR-DQN does is built on it.</p>
+<h2>C51: pin the values to a grid, let the probabilities move</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2077%20-%20distributional%20rl/imgs/day77_2.png">
+<p>C51 fixes a row of values - the atoms - and learns a probability for each one. The target distribution has to be put back on that grid after every update, which is the projection:</p>
+<pre><code>atoms  spacing  mean it reports  Wasserstein-1  Cramér
+-----  -------  ---------------  -------------  ------
+5      10.25    -15.0            3.395          1.057
+11     4.10     -15.0            0.928          0.474
+21     2.05     -15.0            0.292          0.230
+51     0.82     -15.0            0.293          0.233</code></pre>
+<p>The mean column is the nice part: each atom is split between its two neighbours in exactly the proportion that keeps the mean where it was, so the mean survives at every resolution and only the shape blurs.</p>
+<p>Now the line that can quietly destroy the answer:</p>
+<pre><code>v = min(max(v, z[0]), z[-1])      # anything past the end is clamped onto the end</code></pre>
+<pre><code>lowest atom  reaches the real worst case  fast looks like  slow looks like  it picks
+-----------  ---------------------------  ---------------  ---------------  -------------
+-43          yes                          -15.0            -15.0            a coin toss
+-34          no                           -14.0            -15.0            the fast road
+-30          no                           -13.2            -15.0            the fast road
+-24          no                           -12.0            -15.0            the fast road</code></pre>
+<p>A floor of -30 turns a -43 morning into a -30 one. The fast road gains <strong>1.8 it never earned</strong>, the tie turns into a preference for the risky route, and the worst case it reports is exactly the number you typed rather than anything the world ever did - while the histogram still sums to one. There is no error, no warning, and no way to tell from the output that the support was too short. You have to have chosen it right.</p>
+<h2>QR-DQN: pin the probabilities, let the values move</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2077%20-%20distributional%20rl/imgs/day77_3.png">
+<p>Turn C51 inside out. Fix every probability at <code>1/N</code> and learn where the N values sit. There is no support, so there is nothing to clamp - the clean advantage QR has over C51.</p>
+<pre><code>u = targets[None, :] - theta[s, a][:, None]      # (i, j)
+d = np.clip(u, -kappa, kappa)                    # Huber derivative
+w = np.abs(taus[:, None] - (u &lt; 0).astype(float))
+theta[s, a] += alpha_k * (w * d / kappa).mean(axis=1)
+theta[s, a].sort()                 # quantiles are non-decreasing</code></pre>
+<p>The <code>kappa</code> is not a free robustness upgrade. The true quantiles here are -43 (lowest), -10 (middle) and -8 (highest):</p>
+<pre><code>kappa  lowest  middle  highest  how far the nine &quot;good&quot; quantiles sit from either real outcome  Wasserstein-1
+-----  ------  ------  -------  --------------------------------------------------------------  -------------
+0.10   -42.87  -9.91   -8.06    0.09                                                            0.676
+0.25   -42.67  -9.76   -8.16    0.23                                                            0.791
+1.00   -41.81  -9.44   -8.62    0.61                                                            1.172
+4.00   -37.99  -10.96  -9.16    1.08                                                            2.450</code></pre>
+<p>Inside a band of width <code>kappa</code> the loss <em>is</em> a squared error, and we have just established what a squared error returns. So each quantile settles on its own weighted average of whatever is near it, rather than on a value the world actually produces.</p>
+<p>I had expected the two good mornings - 2.0 apart - to be reported as one number once <code>kappa</code> exceeded the gap between them. That is not what happens, and it is worth being exact about what does. Nine of the eleven quantiles belong on those two outcomes; instead of collapsing together they <strong>spread into a ramp</strong>. The fifth column measures it: the average distance from each of those nine to the nearer of the two real values grows from 0.09 at <code>kappa = 0.1</code> to 1.08 at <code>kappa = 4</code>. There is no threshold at 2.0 - the drift is already visible at <code>kappa = 1</code>. Robustness is paid for continuously, in the resolution of the thing you came for.</p>
+<h2>The same experience, three different tables</h2>
+<p>6,000 episodes, 11 atoms or quantiles, for the fast road:</p>
+<pre><code>               true   one number (TD)  C51     QR
+-------------  -----  ---------------  ------  ------
+mean           -15.0  -15.12           -15.12  -14.39
+CVaR at 20%    -39.0  —                -38.85  -34.74
+Wasserstein-1  0      —                1.86    1.38</code></pre>
+<p>All three recover the mean. The difference is the second row, where the single-number table has no entry at all.</p>
+<p>The slow road, which I nearly left out because it is the less interesting of the two, ranks the two distributional methods the other way round: C51 reports its CVaR as -19.32 against a true -16.0 while QR gets -15.34, and QR&#x27;s W1 is 0.77 against C51&#x27;s 1.98. Neither method wins both routes, and a single row would have implied otherwise.</p>
+<p>One result worth not glossing over:</p>
+<pre><code>n   C51 floor  C51 after learning  QR floor  QR after learning  QR with 5x the data
+--  ---------  ------------------  --------  -----------------  -------------------
+5   3.395      4.701               0.800     1.332              1.344
+11  0.928      1.858               0.600     1.383              1.213
+21  0.292      0.846               0.314     1.984              1.015
+51  0.293      0.635               0.129     2.014              1.375</code></pre>
+<p>The &quot;floor&quot; columns are what each representation could do with no learning at all - the exact distribution projected onto n atoms, and its exact n-quantile summary.</p>
+<p>C51 improves with resolution and stays above its own floor, exactly as it should. QR gets <em>worse</em> with resolution here, and my first instinct was to blame the budget. Five times the data does help - 21 quantiles go from 1.98 to 1.01 - but 1.01 is still 3.2 times QR&#x27;s own floor of 0.31, so most of the gap is not the budget. Changing one other thing finds it:</p>
+<pre><code>kappa  episodes  Wasserstein-1
+-----  --------  -------------
+1.0    6,000     1.984
+1.0    30,000    1.015
+0.1    6,000     1.534
+0.1    30,000    0.489</code></pre>
+<p>Dropping the Huber width from 1.0 to 0.1 buys more at this resolution than five times the data does. The residual is mostly the bias from the section above. More quantiles are not free either - each one is a number that has to be learned, and at a fixed budget they compete for the same episodes - but the bias is the larger half of the story here.</p>
+<h2>Risk is a reweighting of numbers you already have</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2077%20-%20distributional%20rl/imgs/day77_4.png">
+<p>CVaR at <code>alpha</code> is the average of the worst <code>alpha</code> of the outcomes - which, once a row of quantiles exists, is the average of the ones below <code>alpha</code>.</p>
+<pre><code>alpha  exact: fast / slow  the exact choice  learned: fast / slow  the learned choice
+-----  ------------------  ----------------  --------------------  ------------------
+0.05   -43.0 / -16.0       the slow road     -42.04 / -15.61       the slow road
+0.10   -43.0 / -16.0       the slow road     -41.31 / -15.53       the slow road
+0.20   -39.0 / -16.0       the slow road     -34.52 / -15.43       the slow road
+0.50   -21.6 / -16.0       the slow road     -19.74 / -15.26       the slow road
+1.00   -15.0 / -15.0       a coin toss       -14.38 / -15.02       the fast road</code></pre>
+<p><strong>Nothing is retrained between those rows.</strong> They are five readings of one table, so how cautious the agent is stops being a training decision and becomes a dial. And the fast road is never the better choice under any amount of caution: a sweep over <code>alpha</code> finds no level at all where it wins. The two curves do not cross - they <em>touch</em> at <code>alpha = 1</code>, which is the mean, where it merely ties.</p>
+<p>Note also that the <em>learned</em> table makes the same call at every level a cautious agent would actually use. It differs only on the last row, where it is choosing between two numbers that are supposed to be equal and a small error decides it. A distribution is close enough to act on long before it is close enough to call accurate.</p>
+<p>Worth one more line, because it is the easiest thing to get wrong by hand: on a discrete distribution the <code>alpha</code> cut-off usually falls inside an atom, and the atom has to be split. Averaging &quot;the worst k samples&quot; instead quietly computes CVaR at whatever level the atom boundary happens to sit at.</p>
+<h2>Does it make the average better?</h2>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2077%20-%20distributional%20rl/imgs/day77_5.png">
+<p>The absolute error in the mean at the start, over 8 seeds and both routes:</p>
+<pre><code>table            median \  error\         mean \  error\    sem  worst  errors all one sign
+---------------  --------  ------  -----  ------  ------    ---  -----  -------------------
+one number (TD)  0.085     0.142   0.040  0.584   no
+C51              0.071     0.153   0.043  0.621   no
+QR               0.298     0.552   0.130  1.350   yes</code></pre>
+<p>No. C51 is indistinguishable from plain TD - it is nominally behind here and nominally ahead on the median, which is what &quot;indistinguishable&quot; looks like. QR is <strong>worse</strong>, and the last column says what kind of worse: all sixteen of its errors point the same way, so this is a bias and not bad luck. The mean of a row of Huber-fitted quantiles is not an unbiased mean. Paired by seed - the two routes inside one seed are not independent - QR minus TD is 0.41 with a standard error of 0.08. (This table uses n = 21; the table further up used n = 11, so QR&#x27;s -14.39 there and its error here are not the same measurement.)</p>
+<p>I want to be careful about what that does and does not say. On a table, a distribution is extra information, not a better estimator of the thing you already had. The deep-RL results that made these methods famous are on networks, where the richer target is also a richer training signal for a shared body of weights - a different claim, and not one a tabular file can test.</p>
+<h2>Four ways this goes wrong quietly</h2>
+<p><strong>A support that does not reach.</strong> The floor deletes the tail, moves the mean and flips the decision - and every histogram it prints still sums to one.</p>
+<p><strong>A Huber width larger than the gaps you care about.</strong> At <code>kappa = 4</code> the quantiles that belong on the two good mornings end up 1.08 from the nearer of them on average, against 0.09 at <code>kappa = 0.1</code>.</p>
+<p><strong>Reading CVaR off the worst k samples.</strong> The cut-off falls inside an atom; split it.</p>
+<p><strong>Expecting a better mean.</strong> A benchmark that only scores the mean will show these methods as a rounding error or worse, and will be right about that and wrong about everything else.</p>
+<h2>Where this lives outside a toy</h2>
+<p>The place this stops being a curiosity is anywhere the bad case is not just a smaller number but a different kind of event: a vehicle that has to not hit things, a portfolio that has to not blow up, a grid that has to not go dark. &quot;What is the average outcome&quot; and &quot;how bad is the bad case&quot; are different questions, and only one of them fits in a single number. Once a quantile row exists, the second question is a slice of the first - which is the hook the rest of this part of the series hangs risk-constrained control on.</p>
+<p>The runnable module, the notebook and an interactive page that animates all of this are in the repo: <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2077%20-%20distributional%20rl">day 77 on GitHub</a></p>
+</body>
+</html>
