@@ -1,13 +1,20 @@
-# DQN: the five repairs that keep Q-learning alive inside a neural network
+# From tabular Q-learning to deep Q-learning (DQN)
 
 More details in:
 https://medium.com/100-days-of-python
+
+Two runnable files: `dqn.py` measures the five repairs on Day 75's cliff, where the exact
+`Q*` is computable; `breakout.py` points the same code at a game, where it is not.
 
 Interactive walkthrough: [demo.html](demo.html) - a single self-contained page
 (no build step, works offline, 中文 / English toggle) that animates the swap from table to
 function, Baird's seven-state divergence, what a replay buffer does to a batch, the
 ablation, the overestimation curves, the dueling split and the segment tree, and the gap
 between the loss and the policy.
+
+![img](https://github.com/KingRei/100DaysPython/blob/master/day%2076%20-%20dqn%20family/imgs/day76_lead.png?raw=true)
+
+The loop, the wiring that holds it still, and the five lines of the training loop.
 
 ![img](https://github.com/KingRei/100DaysPython/blob/master/day%2076%20-%20dqn%20family/imgs/day76_overview.png?raw=true)
 
@@ -219,6 +226,44 @@ so a loss curve cannot tell you which of these you have.
    neither, but that number belongs to both repairs together).
 3. **Trusting a max over a function that shares parameters** - the overestimation above.
 4. **Prioritising without re-weighting** - the sampling works, the objective moved.
+
+## The same DQN, pointed at a game
+
+`breakout.py` in this folder is the second half of the day: the game DeepMind's 2015 Nature
+paper is remembered for, shrunk until it runs in numpy. Six columns, two rows of bricks, a
+paddle two wide. The network, the replay buffer, the target network and the loss are
+**imported from `dqn.py` unchanged** - only what they point at is new.
+
+![img](https://github.com/KingRei/100DaysPython/blob/master/day%2076%20-%20dqn%20family/imgs/day76_6.png?raw=true)
+
+A table here would need **11,796,480** numbers (48 ball positions x 4 directions x 5 paddle
+positions x 4,096 brick patterns x 3 actions); the network that replaces it has **4,227
+parameters**. That is an upper bound rather than a count of the reachable states - in 40,000
+steps a ball-following policy visits 1,752 distinct states and a random one 2,155 - but
+either way there is no list worth indexing.
+
+**One screen is not a state.** A frame says where the ball is and not which way it is going,
+which is why DeepMind stacked four of them. Here two are enough:
+
+| frames stacked | inputs | median score | per seed | boards cleared |
+|---|---|---|---|---|
+| 1 | 31 | 2.90 | 2.27, 2.90, 4.11 | 0 of 600 |
+| 2 | 62 | **12.00** | 11.52, 12.00, 12.00 | **592 of 600** |
+
+Twelve bricks is the whole board. 24,000 training steps and three seeds each, everything
+else identical. `check()` asserts the cause directly: the same ball in the same square going
+up-right and down-left produces the identical input array.
+
+| policy | mean score | boards cleared | mean length |
+|---|---|---|---|
+| random | 0.60 | 0 of 200 | 9.5 steps |
+| follow the ball | 8.82 | 147 of 200 | 121.3 steps |
+| DQN, 2 frames | **11.52** | 192 of 200 | 153.4 steps |
+
+And the two repairs, on a task with no exact answer: without a replay buffer the agent
+scores 1.39 and never clears a board, while **removing the target network changes nothing
+measurable here** (12.00 either way) - worth saying out loud, because the cliff on its own
+would have let the claim stand that it always matters.
 
 ## Complexity
 

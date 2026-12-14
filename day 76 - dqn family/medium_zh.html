@@ -2,7 +2,7 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
-<title>Day 76 — DQN：把表格換成函數之後，要補的五個洞</title>
+<title>Day 76 — 從表格型 Q-learning 到 Deep Q-Learning (DQN)</title>
 <style>
 body   { max-width: 46rem; margin: 3rem auto; padding: 0 1.5rem;
          font-family: Georgia, 'Times New Roman', serif; font-size: 20px;
@@ -26,11 +26,13 @@ li     { margin: .3em 0; }
 </style>
 </head>
 <body>
-<h1>Day 76 — DQN：把表格換成函數之後，要補的五個洞</h1>
+<h1>Day 76 — 從表格型 Q-learning 到 Deep Q-Learning (DQN)</h1>
 <p>程式碼：<a href="https://github.com/KingRei/100DaysPython/tree/master/day%2076%20-%20dqn%20family">day 76 on GitHub</a></p>
 <p><em>100 Days of Python - day 76</em></p>
 <p>有一件事，任何一個「本來用試算表記錄、後來想換成一條經驗法則」的人都遇過。試算表是一個案例 一格，所以改其中一格絕對不會弄壞另一格；經驗法則只有幾個旋鈕，所以你每修正一次，它對那些你 當下根本沒在想的案例的答案也會跟著偷偷改變。這是一筆交易，而且買到的東西是有價值的——經驗 法則可以回答一個你從來沒見過的案例。代價是：你再也不能「一次只修一件事」。</p>
 <p>Day 75 是一格一個數字。今天那張表變成一個函數，而這筆交易會露出牙齒。</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2076%20-%20dqn%20family/imgs/day76_lead.png">
+<p>那個迴圈、把它撐住的那些管線，以及訓練迴圈的五個步驟。這篇文章的後半，會把整套東西指向一個 遊戲。</p>
 <img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2076%20-%20dqn%20family/imgs/day76_overview.png">
 <h2>它在強化學習裡的位置</h2>
 <p>Day 73 在規則已知時解 MDP；Day 74 從回合估一個固定策略；Day 75 從回合學一個策略，用的是表格。 今天的更新式跟 Day 75 一模一樣——</p>
@@ -163,8 +165,50 @@ w = w / w.max()</code></pre>
 <p><strong>讓目標邊配邊動。</strong> ablation 的第二、三列（只差這一個零件）：只有 replay buffer 時八次還有 兩次收在 rms 50 以上，加了 target network 之後是零次。</p>
 <p><strong>相信一個「參數共用的函數」上的 max。</strong> 那個高估不是資料的雜訊，是近似在動作之間滲漏。</p>
 <p><strong>優先取樣卻不補權重。</strong> 取樣照常運作，而你最小化的已經是另一個函數——正是那種「分數看不出來」 的 bug。</p>
+<h2>同一個 DQN，指向一個遊戲</h2>
+<p>上面所有東西都量在一個 48 格的懸崖上，而那正是它可以被檢查的原因：<code>Q*</code> 算得出來，所以每一句話 都有尺可以量。但那把尺同時也是懸崖「展示不了」的東西——小到可以解的世界，就是小到可以列表的 世界。</p>
+<p>所以今天的第二個檔案 <code>breakout.py</code> 放棄那把尺，換另一半的交易：DeepMind 2015 年那篇 Nature 論文最被記得的那個遊戲，縮小到可以用 numpy 跑完。六欄、兩排磚、兩格寬的板子、一顆每步走一格的 球。網路、replay buffer、target network、loss <strong>全部從 <code>dqn.py</code> 原封不動 import 進來</strong>，新的 只有「它們被指向什麼」。</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2076%20-%20dqn%20family/imgs/day76_6.png">
+<pre><code>    ######
+    ######
+    ......
+    .o....
+    ......
+    ......
+    ......
+    .==...</code></pre>
+<h3>這次表格是真的不能用了</h3>
+<pre><code>狀態的組成      有幾種
+--------------  ------
+球的位置        48
+球的方向        4
+板子的位置      5
+剩下的磚的樣式  4,096</code></pre>
+<p>乘起來，一張表要 <strong>11,796,480</strong> 個數字；取代它的網路只有 <strong>4,227 個參數</strong>。那個乘積是上界而不 是「真正走得到幾個」——40,000 步裡，追著球跑的策略走過 1,752 個相異狀態，亂走的走過 2,155 個 （<strong>亂走的反而比較多</strong>，因為它一直死、一直從新的地方重開，而追球的會穩定在幾段長來回裡）——但 無論如何，這裡沒有一份你會想拿來索引的清單。</p>
+<h3>一個畫面不是一個狀態</h3>
+<p>再看一次那張圖。它說得出球在哪裡，但它說不出<strong>球往哪個方向走</strong>，而一塊分不出這兩件事的板子 只能用猜的。這正是 DeepMind 要疊四個畫面的原因；在這裡疊兩個就夠把方向還原出來。</p>
+<pre><code>疊幾個畫面  輸入維度  分數中位數  每個 seed            清台次數
+----------  --------  ----------  -------------------  ---------
+1           31        2.90        2.27, 2.90, 4.11     0 / 600
+2           62        12.00       11.52, 12.00, 12.00  592 / 600</code></pre>
+<p>同一個網路、同樣的預算、其他都一樣，24,000 步訓練、各三個 seed。十二塊磚就是整個台面，所以 疊兩個畫面的 agent 幾乎每次都清台，而只看一個畫面的<strong>一次都沒有</strong>——600 回合裡一次都沒有。 這不是調參的差別：只看一個畫面的 agent 被問了一個它的輸入回答不了的問題，而解法是改輸入， 不是改演算法。</p>
+<p>模組裡直接用 assert 把這件事釘住：同一顆球在同一格、一個往右上、一個往左下，產生的輸入陣列 <strong>完全相同</strong>。</p>
+<h3>拿什麼來比</h3>
+<pre><code>策略           平均分數  清台次數   平均存活步數
+-------------  --------  ---------  ------------
+亂走           0.60      0 / 200    9.5
+追著球跑       8.82      147 / 200  121.3
+DQN，兩個畫面  11.52     192 / 200  153.4</code></pre>
+<p>「追著球跑」是最直覺的手寫策略，而且它不差——它等於是板子版的「眼睛盯著球」。但它永遠只是在 <strong>反應</strong>，所以球被彈到來不及追的位置時就掉了。學出來的策略把板子放到球<strong>將要去</strong>的地方，而 那只有在兩個疊起來的畫面裡才看得到。</p>
+<h3>那兩個零件，在一個沒有標準答案的任務上</h3>
+<pre><code>設定                 分數中位數  每個 seed            清台次數
+-------------------  ----------  -------------------  ---------
+全部都有             12.00       11.52, 12.00, 12.00  592 / 600
+沒有 replay buffer   1.39        0.89, 1.39, 1.57     0 / 600
+沒有 target network  12.00       12.00, 12.00, 12.00  600 / 600</code></pre>
+<p>在懸崖上這兩個零件都拿掉了一種失敗模式。在這裡只有一個有用，而且它用得很徹底：沒有 replay buffer，agent 一次只拿一筆轉移去訓練，從頭到尾爬不起來。<strong>target network 在這個任務上量不出 任何差別</strong>——這句話值得講出來，因為只看懸崖的話，我大可以宣稱它永遠重要。</p>
 <h2>真實世界裡長什麼樣</h2>
-<p>這一頁上的每一個東西都是真 DQN 的形狀：一個 replay buffer、一個每隔幾百次更新複製一次的 target network、兩個頭、一棵 sum tree，以及一條 Day 75 的 loss。真的那個多出來的是規模—— 輸入是畫面而不是 16 個數字、buffer 裝一百萬筆、前面接一個卷積骨幹——而那些修補在那邊只會更 重要，不會更不重要，因為「狀態之間會互相滲漏」正是網路能處理一個它從來沒列舉過的世界的原因。</p>
+<p>這一頁上的每一個東西都是真 DQN 的形狀：一個 replay buffer、一個每隔幾百次更新複製一次的 target network、兩個頭、一棵 sum tree，以及一條 Day 75 的 loss。真的那個多出來的是規模—— 輸入是原始像素而不是 62 個數字、疊四個畫面而不是兩個、buffer 裝一百萬筆、前面接一個讀畫面的 卷積骨幹——而那些修補在那邊只會更重要，不會更不重要，因為「狀態之間會互相滲漏」正是網路能處理 一個它從來沒列舉過的世界的原因。上面那個 Breakout 就是同一套設計，把每一個維度都轉小到塞得 進一個檔案裡；而它跟真的那個共用的那一個決定，正是關於輸入的那一個：<strong>一個 frame 是一張照片， 而一張會動的東西的照片不是一個狀態。</strong></p>
 <p>該給的出處：experience replay 是 Lin（1992），被 Mnih 等人（2013）拿去跑大規模；target network 出現在 Mnih 等人（2015）；double Q-learning 是 van Hasselt（2010），也就是 Day 75 在表格上用的那個版本，而 van Hasselt、Guez、Silver（2016）是把同一個估計式放進 DQN； dueling 兩頭是 Wang 等人（2016）；prioritised replay 是 Schaul 等人（2016）；七個狀態的反例 是 Baird（1995）。</p>
 <p>可以直接跑的模組、notebook，以及把這些全部動畫化的互動頁面都在 repo 裡： <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2076%20-%20dqn%20family">day 76 on GitHub</a></p>
 </body>

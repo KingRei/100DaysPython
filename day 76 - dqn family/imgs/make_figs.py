@@ -24,6 +24,131 @@ PVE = D.policy_vs_error()
 BY = {r['setup']: r for r in ABL}
 
 
+def lead():
+    """The whole day in one picture: the loop, the wiring, the loop again."""
+    fig, ax = canvas(13.0, 12.6, xlim=(0, 13.0), ylim=(0.15, 13.05))
+    text(ax, 6.5, 12.95, 'the agent is a network now - and three pieces of '
+         'plumbing are what keep it standing up', size=14.5)
+
+    def band(y, n, label):
+        text(ax, 0.42, y, '%d' % n, size=13, color=AMBER, ha='left')
+        text(ax, 0.95, y, label, size=12, color=AMBER, ha='left',
+             glowing=False)
+
+    # ---------------------------------------------- 1. the loop
+    band(12.35, 1, 'the loop, with a network where the table used to be')
+    region(ax, 0.60, 8.65, 7.60, 3.35, label=None)
+    text(ax, 1.00, 11.78, 'the agent', size=11.5, color=CYAN, ha='left',
+         glowing=False)
+    box(ax, 9.40, 9.55, 3.00, 1.45, label=None, fill=NAVY, edge=TEAL_L,
+        lw=1.8)
+    text(ax, 10.90, 10.28, 'the world', size=12.5, color=TEAL_L,
+         glowing=False)
+
+    cols = [(1.45, 4, 'states'), (3.15, 5, None), (4.85, 5, None),
+            (6.55, 4, 'Q(s, a)')]
+    pts = []
+    for cx, n, lab in cols:
+        top = 11.09 if n == 4 else 11.35
+        ys = [top - i * 0.52 for i in range(n)]
+        pts.append([(cx, y) for y in ys])
+        if lab:
+            text(ax, cx, 11.58, lab, size=9.6, color=GREY_L, glowing=False)
+    for a, b in zip(pts[:-1], pts[1:]):
+        for (x1, y1) in a:
+            for (x2, y2) in b:
+                ax.plot([x1, x2], [y1, y2], '-', color=TEAL, lw=0.4,
+                        alpha=0.30, zorder=1)
+    for i, layer in enumerate(pts):
+        col = AMBER if i in (0, 3) else TEAL_L
+        for (x, y) in layer:
+            node(ax, x, y, '', r=0.13, fill=col, edge=col, lw=1.0)
+    text(ax, 1.45, 8.84, 'the screen', size=9, color=GREY_L, glowing=False)
+    text(ax, 4.00, 8.84, 'hidden layers', size=9, color=GREY_L,
+         glowing=False)
+    text(ax, 6.55, 8.84, 'one number per action', size=9, color=GREY_L,
+         glowing=False)
+
+    box(ax, 7.25, 9.84, 0.70, 0.95, label=None, fill=NAVY, edge=AMBER,
+        lw=1.4)
+    text(ax, 7.60, 10.57, 'arg', size=8.6, color=AMBER, glowing=False)
+    text(ax, 7.60, 10.31, 'max', size=8.6, color=AMBER, glowing=False)
+    arrow(ax, (6.75, 10.31), (7.22, 10.31), color=TEAL, lw=1.4)
+    arrow(ax, (7.98, 10.31), (9.37, 10.31), color=AMBER, lw=2.0)
+    text(ax, 8.68, 10.58, 'action', size=10, color=AMBER, glowing=False)
+
+    # the way back, routed under the agent so it crosses nothing
+    arrow(ax, (10.90, 9.52), (10.90, 8.32), color=RED, lw=1.8, style='-',
+          shrinkA=0, shrinkB=0)
+    arrow(ax, (10.90, 8.32), (0.95, 8.32), color=RED, lw=1.8, style='-',
+          shrinkA=0, shrinkB=0)
+    arrow(ax, (0.95, 8.32), (0.95, 11.09), color=RED, lw=1.8, style='-',
+          shrinkA=0, shrinkB=0)
+    arrow(ax, (0.95, 11.09), (1.30, 11.09), color=RED, lw=1.8, shrinkA=0)
+    text(ax, 6.20, 8.52, 'the reward, and the next screen', size=10,
+         color=RED, glowing=False)
+
+    # ---------------------------------------------- 2. the wiring
+    band(8.15, 2, 'the three pieces that keep the fitting stable')
+    boxes = [(0.70, 7.00, 2.30, 0.80, 'the world', TEAL_L),
+             (4.10, 7.00, 2.60, 0.80, 'Q network', CYAN),
+             (8.00, 7.00, 2.90, 0.80, 'target Q network', AMBER),
+             (4.10, 5.05, 2.60, 0.80, 'replay memory', TEAL),
+             (8.00, 5.05, 2.90, 0.80, 'the loss', RED)]
+    for x, y, w, h, lab, col in boxes:
+        box(ax, x, y, w, h, label=None, fill=NAVY, edge=col, lw=1.6)
+        text(ax, x + w / 2, y + h / 2, lab, size=11, color=col,
+             glowing=False)
+    arrow(ax, (3.05, 7.40), (4.05, 7.40), color=TEAL, lw=1.5)
+    text(ax, 3.55, 7.66, 's', size=9.4, color=GREY_L, glowing=False)
+    arrow(ax, (1.85, 6.96), (1.85, 5.45), color=TEAL, lw=1.5, style='-',
+          shrinkA=0, shrinkB=0)
+    arrow(ax, (1.85, 5.45), (4.05, 5.45), color=TEAL, lw=1.5, shrinkA=0)
+    text(ax, 2.95, 5.70, "store (s, a, r, s')", size=9.4, color=GREY_L,
+         glowing=False)
+    arrow(ax, (5.40, 5.90), (5.40, 6.95), color=TEAL, lw=1.5)
+    text(ax, 5.62, 6.44, 'a random batch', size=9.4, color=TEAL, ha='left',
+         glowing=False)
+    arrow(ax, (6.75, 7.40), (7.95, 7.40), color=AMBER, lw=1.5)
+    text(ax, 7.35, 7.74, 'copied every', size=8.8, color=AMBER,
+         glowing=False)
+    text(ax, 7.35, 7.50, 'N updates', size=8.8, color=AMBER, glowing=False)
+    arrow(ax, (9.45, 6.96), (9.45, 5.90), color=AMBER, lw=1.5)
+    text(ax, 9.68, 6.44, "max Q(s', .)", size=9.4, color=AMBER, ha='left',
+         glowing=False)
+    arrow(ax, (7.02, 6.98), (8.72, 5.92), color=TEAL, lw=1.5)
+    text(ax, 8.30, 6.74, 'Q(s, a)', size=9.4, color=TEAL, glowing=False)
+    arrow(ax, (8.30, 5.86), (6.62, 6.94), color=RED, lw=1.5)
+    text(ax, 6.98, 6.18, 'gradient', size=9.4, color=RED, glowing=False)
+
+    # ---------------------------------------------- 3. the loop, in steps
+    band(4.35, 3, 'the training loop, and what each piece is worth')
+    steps = ['1. pick an action: mostly the argmax, sometimes at random',
+             "2. step the world once and store (s, a, r, s') in the memory",
+             '3. draw a random batch out of the memory',
+             "4. fit Q towards r + gamma * max Q(s', .) from the target copy",
+             '5. every N updates, copy the Q network into the target']
+    for i, st in enumerate(steps):
+        y = 3.75 - i * 0.44
+        text(ax, 0.90, y, st, size=10.2,
+             color=TEAL_L if i in (2, 4) else GREY_L, ha='left',
+             glowing=False)
+    by = {r['setup']: r for r in ABL}
+    facts = [('without a replay buffer %d runs in %d blow up; with one, %d'
+              % (by['plain Q-learning, no replay, no target']['runs over 50'],
+                 D.SEEDS, by['+ replay buffer']['runs over 50']), TEAL_L),
+             ('once the target network stops the label moving, none of them do',
+              CYAN),
+             ('and on the Breakout at the end of the day, one screen scores '
+              '2.9 while two score 12.0 out of 12', AMBER)]
+    for i, (line, col) in enumerate(facts):
+        text(ax, 6.5, 1.46 - i * 0.34, line, size=10, color=col,
+             glowing=False)
+    text(ax, 6.5, 0.30, 'the table is gone; everything here is holding the '
+         'thing that replaced it still enough to fit', size=12, color=CYAN)
+    save(fig, os.path.join(HERE, 'day76_lead.png'))
+
+
 def overview():
     """The loop, and which repair fixes which symptom."""
     fig, ax = canvas(12.8, 7.4, xlim=(0, 12.8), ylim=(0.3, 7.8))
@@ -318,6 +443,7 @@ def fig5():
 
 
 if __name__ == '__main__':
+    lead()
     overview()
     fig0()
     fig1()
@@ -325,4 +451,4 @@ if __name__ == '__main__':
     fig3()
     fig4()
     fig5()
-    print('wrote 7 figures')
+    print('wrote 8 figures')

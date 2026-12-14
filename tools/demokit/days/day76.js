@@ -1,6 +1,6 @@
 // DAY: 76
-// TITLE_ZH: DQN：把表格換成函數之後，要補的五個洞
-// TITLE_EN: DQN: the five repairs that keep Q-learning alive inside a neural network
+// TITLE_ZH: 從表格型 Q-learning 到 Deep Q-Learning (DQN)
+// TITLE_EN: From tabular Q-learning to deep Q-learning (DQN)
 // SUB_ZH: Day 75 的表格一格一個數字；換成函數之後，三件事同時壞掉——bootstrap 的目標、會互相牽動的參數、以及不是自己策略收集來的資料（deadly triad）。七個狀態的 Baird 例子就能讓權重從 20 一路翻到 2,824，而真正的答案是 0。DQN 的前三個零件各對準三角的一支：replay buffer 補「連續資料不是樣本」、target network 補「目標會邊配邊動」、double Q 補「挑動作的 max 同時在打分」；dueling 與 PER 修的則是可識別性與取樣效率。這一天在 Day 75 的懸崖上逐一量：兩個零件都沒有時八次有六次炸開，只加 replay 剩兩次，加了 target network 之後是零次。
 // SUB_EN: Day 75 kept one number per cell. Swap the table for a function and three things break together - a bootstrapped target, parameters shared between states, and data from another policy (the deadly triad). Baird's seven-state example takes the weights from 20 to 2,824 while the exact answer is zero. The first three pieces of DQN aim one at each leg: the replay buffer for "consecutive data is not a sample", the target network for "the thing you are fitting moves", double Q for "the max that picks also scores"; dueling heads and prioritised replay fix identifiability and sample efficiency instead. Measured one at a time on Day 75's cliff: six runs in eight blow up with neither repair, two with a replay buffer alone, none once the target network is added.
 // FOLDER: day%2076%20-%20dqn%20family
@@ -506,8 +506,8 @@ function pveFrames(){
 }
 
 const DAY_META = {
-  title:{zh:'DQN：把表格換成函數之後，要補的五個洞',
-         en:'DQN: the five repairs that keep Q-learning alive inside a neural network'},
+  title:{zh:'從表格型 Q-learning 到 Deep Q-Learning (DQN)',
+         en:'From tabular Q-learning to deep Q-learning (DQN)'},
   sub:{zh:'同一條 loss，三個東西同時壞掉，五個零件各補一個症狀',
        en:'one loss, three things breaking together, five repairs aimed at the symptoms'},
   tabs:[
