@@ -20,11 +20,12 @@ after this will ever see.
 
 Teaching a dog to sit works like this: it does something, you decide whether that deserved a
 treat, and it does more of whatever earns treats. Reinforcement learning is that loop written
-down. Part 10 is about turning the number into better behaviour; this day is the other half
-of the loop - **the thing handing out the treats**. It is a piece of code with two functions:
-`reset()` puts the dog back at the start of the room, `step(a)` takes one action and says
-what happened. Every algorithm in Part 10 talks to exactly this, so if it is wrong they are
-all wrong. None of what follows is learning, and all of it changes the answer.
+down. Most of reinforcement learning is about turning that number into better behaviour;
+this day is the other half of the loop - **the thing handing out the treats**. It is a piece
+of code with two functions: `reset()` puts the dog back at the start of the room, `step(a)`
+takes one action and says what happened. An algorithm sees the world through those two
+functions and nothing else, so if they are wrong, everything built on them is wrong. None of
+what follows is learning, and all of it changes the answer.
 
 The world is a 5x5 grid with four walls, a goal that ends the episode, a step cost of 0.04
 and a 10% slip. It is deliberately small enough that the value of a policy can be solved

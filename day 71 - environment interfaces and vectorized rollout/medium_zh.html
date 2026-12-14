@@ -30,9 +30,11 @@ li     { margin: .3em 0; }
 <p>程式碼：<a href="https://github.com/KingRei/100DaysPython/tree/master/day%2071%20-%20environment%20interfaces%20and%20vectorized%20rollout">day 71 on GitHub</a></p>
 <p><em>100 Days of Python - day 71</em></p>
 <p>教狗狗坐下是這樣的：牠做了一件事，你決定這件事值不值得一塊零食，牠就會多做那些拿得到零食 的事。強化學習就是把這個迴圈寫下來——有個東西做了一個動作，一個數字回來，它就往分數高的那 邊多走一點。</p>
-<p>接下來十八天都在講「怎麼把那個數字變成更好的行為」。今天講的是迴圈的另一半，那個沒人寫論文 的部分：<strong>發零食的那個東西</strong>。它就是一段程式、兩個函數：<code>reset()</code> 把狗狗放回房間起點， <code>step(a)</code> 收下一個動作、告訴你發生了什麼事。Part 10 裡每一個演算法都只跟它對話，所以它錯了 就全部都錯。</p>
-<p>這不是形式問題，先看這份程式量出來的兩個數字。<code>step</code> 回傳的五個值裡，有<strong>兩個分開的布林值</strong> 在講「為什麼停下來」；把它們併成一個 <code>done</code>，start state 的價值會算成 <strong>-0.216</strong>，而真值是 <strong>+0.065</strong>——一個走得到終點的策略，看起來像一個會輸的策略。而把 64 份世界一起走，同樣的經驗 量會把 <strong>10,000 次 forward pass 變成 157 次</strong>。</p>
-<p>這兩件事都不是學習。兩件事都會改變答案。</p>
+<p>大部分文章講的是「怎麼把那個數字變成更好的行為」。今天講的是迴圈的另一半，那個沒人寫論文的 部分：<strong>發零食的那個東西</strong>。它就是一段程式、兩個函數：<code>reset()</code> 把狗狗放回房間起點， <code>step(a)</code> 收下一個動作、告訴你發生了什麼事。演算法看得到的世界就只有這兩個函數，所以這裡寫 錯，上面所有東西都跟著錯。</p>
+<p>舉一個今天真的量到的例子。一個回合會停下來，其實有兩種完全不同的原因：<strong>一種是真的結束了</strong> ——走到終點，或掉進洞裡，後面什麼都沒有了；<strong>另一種是時間到了被切斷</strong>——路還在，只是不讓你 再走下去。<code>step</code> 用兩個分開的布林值回報這兩件事，而很多人圖方便，把它們併成一個 <code>done</code>。</p>
+<p>併起來會發生什麼事？agent 會把「時間到」也當成「這裡就是結局」，於是每一條還沒走完、但其實 走得到終點的路，都被記成「後面沒有任何東西」。在這個世界裡，起點的真實價值是 <strong>+0.065</strong>， 併起來之後算出來的卻是 <strong>-0.216</strong>——同一個策略，從「走得到終點」變成「怎麼走都在虧」。</p>
+<p>另一個數字跟對錯無關，跟速度有關：把 64 份世界排成一排一起走，同樣多的經驗，policy 要做的 forward pass 從 <strong>10,000 次變成 157 次</strong>。</p>
+<p>這兩件事都不是學習，而這兩件事都會改變你最後拿到的答案。</p>
 <img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2071%20-%20environment%20interfaces%20and%20vectorized%20rollout/imgs/day71_loop.png">
 <p>強化學習的所有東西都發生在這個迴圈裡。Agent 送出一個 action，世界回傳五樣東西——而 後面每一個演算法看得到的，就只有這五樣。</p>
 <img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2071%20-%20environment%20interfaces%20and%20vectorized%20rollout/imgs/day71_overview.png">
