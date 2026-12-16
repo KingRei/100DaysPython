@@ -245,6 +245,13 @@ nothing in the problem prefers a short path.
 | policy iteration | few rounds, each a solve; exact on termination |
 | storing the model | S·A·S numbers - the reason the rest of Part 10 exists |
 
+![img](https://github.com/KingRei/100DaysPython/blob/master/day%2073%20-%20markov%20decision%20processes/imgs/day73_rules.png?raw=true)
+
+The rules in full: twelve squares with a wall in the middle of the second row, start
+bottom-left, a +1 and the -1 directly below it that both end the episode, four actions,
+80% where you aimed and 10% to each side (never backwards), a bump into a wall or the edge
+leaves you where you were and still costs you, -0.04 a step, and `gamma = 1`.
+
 ## References
 
 - [Sutton & Barto, *Reinforcement Learning*, chapters 3-4](http://incompleteideas.net/book/the-book.html)

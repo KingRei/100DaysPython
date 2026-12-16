@@ -14,7 +14,8 @@ between the loss and the policy.
 
 ![img](https://github.com/KingRei/100DaysPython/blob/master/day%2076%20-%20dqn%20family/imgs/day76_lead.png?raw=true)
 
-The loop, the wiring that holds it still, and the five lines of the training loop.
+One action out, one transition into the buffer; the Q network predicts and the target
+network supplies the label; on the right, the five steps of the training loop.
 
 ![img](https://github.com/KingRei/100DaysPython/blob/master/day%2076%20-%20dqn%20family/imgs/day76_overview.png?raw=true)
 
@@ -285,3 +286,5 @@ would have let the claim stand that it always matters.
 - [Wang et al. (2016), *Dueling network architectures*](https://arxiv.org/abs/1511.06581)
 - [Schaul et al. (2016), *Prioritized experience replay*](https://arxiv.org/abs/1511.05952)
 - [Baird (1995), *Residual algorithms*](https://doi.org/10.1016/B978-1-55860-377-6.50013-X) - the seven-state counterexample
+- [PyTorch, *Reinforcement Learning (DQN) Tutorial*](https://docs.pytorch.org/tutorials/intermediate/reinforcement_q_learning.html) - the same parts on CartPole, with AdamW, a Huber loss, and a soft target update `θ′ ← τθ + (1−τ)θ′` instead of a periodic copy
+- [PyTorch, *Train a Mario-playing RL Agent*](https://docs.pytorch.org/tutorials/intermediate/mario_rl_tutorial.html) - the full-size version of `breakout.py`: a convolutional network on pixels, frame skipping, stacked frames, double DQN

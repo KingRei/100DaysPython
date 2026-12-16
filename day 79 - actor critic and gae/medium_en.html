@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A2C and GAE: replacing the return in the policy gradient with a prediction of it</title>
+<style>
+body   { max-width: 46rem; margin: 3rem auto; padding: 0 1.5rem;
+         font-family: Georgia, 'Times New Roman', serif; font-size: 20px;
+         line-height: 1.7; color: #191919; background: #fff; }
+h1     { font-size: 2.1em; line-height: 1.2; margin: 0 0 .6em; }
+h2     { font-size: 1.5em; line-height: 1.3; margin: 1.8em 0 .4em; }
+h3     { font-size: 1.2em; margin: 1.5em 0 .3em; }
+p      { margin: 0 0 1.2em; }
+a      { color: #191919; }
+img    { max-width: 100%; display: block; margin: 1.6em auto; }
+pre    { background: #f2f2f2; border-radius: 4px; padding: 1em 1.2em;
+         overflow-x: auto; font-size: 15px; line-height: 1.5;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; }
+code   { background: #f2f2f2; padding: .1em .35em; border-radius: 3px;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; font-size: .85em; }
+pre code { background: none; padding: 0; font-size: inherit; }
+blockquote { border-left: 3px solid #191919; margin: 0 0 1.2em; padding-left: 1.2em;
+             font-style: italic; }
+hr     { border: none; border-top: 1px solid #ddd; margin: 2.5em 0; }
+li     { margin: .3em 0; }
+</style>
+</head>
+<body>
+<h1>A2C and GAE: replacing the return in the policy gradient with a prediction of it</h1>
+<p>Code: <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2079%20-%20actor%20critic%20and%20gae">day 79 on GitHub</a></p>
+<p><em>100 Days of Python - day 79</em></p>
+<p>Day 78 worked like this: cook a meal, wait for the table to score it, then adjust everything you did that night by &quot;the score minus what you usually get&quot;. It works, but you have to wait for the whole meal to be eaten before you know which way to adjust - and it is slow: 366 episodes before the estimate was as large as the gradient using the raw returns, or 148 once the square&#x27;s usual value was taken off.</p>
+<p>Today there is somebody else at the table: <strong>before a dish even goes out, they say &quot;at your usual standard this one is worth about 80&quot;</strong>. Now you do not have to wait. Taste it, watch the first reaction, compare with that forecast, and you already know whether this went better than usual. That forecaster is the critic, and &quot;better than the forecast&quot; is the advantage.</p>
+<p>The price is just as concrete. If the forecaster is off, then every one of your &quot;better than expected&quot; numbers is off too - and silently, because the food still goes out and the scores still come back. You are simply adjusting towards something slightly to the side of where you meant. Half of this article measures exactly that, and measures it by <em>computing</em> it rather than estimating it.</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2079%20-%20actor%20critic%20and%20gae/imgs/day79_lead.png">
+<p>One actor, one critic, a line of arithmetic between them and a dial. Turn the dial left and you judge on one bite; turn it right and you wait for the whole meal - and the right-hand end is Day 78.</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2079%20-%20actor%20critic%20and%20gae/imgs/day79_overview.png">
+<h2>From what was collected to how much better than expected</h2>
+<p>Day 78&#x27;s gradient is each step&#x27;s weight <code>w_t</code> multiplied by <code>∇log π</code>, and the whole article was about what goes in <code>w_t</code>. That day&#x27;s answers were <code>G_t</code> (the return actually collected from there on) and <code>G_t − V(s_t)</code> (minus what that square is usually worth).</p>
+<p>Today&#x27;s answer is to let a critic predict that return, and build <code>w_t</code> out of its predictions:</p>
+<pre><code>delta_t = r_t + gamma * V(s_{t+1}) - V(s_t)      # how much better than expected
+A_t     = delta_t + gamma * lam * A_{t+1}        # swept backwards once</code></pre>
+<p>The first line is the <strong>TD error</strong> from Day 74; the second is <strong>GAE</strong>, and that <code>lam</code> is Day 74&#x27;s λ - except that what is being averaged now is advantages inside a gradient rather than returns inside a value estimate.</p>
+<p>The two ends: at <code>λ = 0</code> the weight is the delta itself, with one real reward in it and the critic for everything else. At <code>λ = 1</code> the backward sum <strong>cancels every intermediate prediction</strong> and leaves <code>G_t − V(s_t)</code>, which is Day 78&#x27;s baseline weight. So today is not a new algorithm, it is a dial fitted to the right-hand end of the old one.</p>
+<p>The world is Day 73&#x27;s grid - Russell &amp; Norvig&#x27;s 4x3 world from chapter 17 of AIMA, figure 17.1</p>
+<ul><li>for one reason: <strong>the true gradient can be solved for</strong>. The rules in full:</li></ul>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2073%20-%20markov%20decision%20processes/imgs/day73_rules.png">
+<p>The policy used for the measurements is ten steps of exact ascent from uniform: J = 0.5699, the true gradient has length 0.0843, and the best any policy can do is 0.7453. (The book prints 0.705 for that square: this module charges the step cost on the square you <em>land on</em>, so every value here sits exactly 0.04 above AIMA&#x27;s, with an identical optimal policy.)</p>
+<h2>GAE is a dial, not a number of steps</h2>
+<p>λ is often described as &quot;how many steps you look ahead&quot;. It is not. Expand GAE and it is a <strong>weighted average over every n-step estimator at once</strong>, with weight <code>(1−λ)λ^(n−1)</code> on the n-step one:</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2079%20-%20actor%20critic%20and%20gae/imgs/day79_5.png">
+<p>This is checked rather than quoted: the backward recursion and the explicit mixture agree to <code>2.2e-16 / 4.4e-16 / 2.4e-15</code> at λ = 0.3, 0.7 and 0.9. So λ does not pick an n, it decides how much each n counts for.</p>
+<h2>What the critic costs</h2>
+<p>This is the section worth having. The <em>conditional mean</em> of GAE(λ) satisfies a linear system:</p>
+<pre><code>D    = R + gamma * P @ Vhat - Vhat[:, None]      # one per (s, a)
+d_pi = (pi * D).sum(axis=1)
+u    = solve(I - gamma*lam * Ppi, d_pi)
+A    = D + gamma*lam * (P @ u)</code></pre>
+<p>Solve it and you have the gradient this estimator produces <em>on average</em>, which can be compared with the real one directly. <strong>Not one episode is drawn anywhere in this table:</strong></p>
+<pre><code>critic rms error  λ=0    λ=0.5  λ=0.9  λ=0.95  λ=0.99  λ=1
+----------------  -----  -----  -----  ------  ------  -----
+0.00              0.000  0.000  0.000  0.000   0.000   0.000
+0.05              0.257  0.140  0.035  0.018   0.004   0.000
+0.20              1.028  0.561  0.141  0.073   0.015   0.000</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2079%20-%20actor%20critic%20and%20gae/imgs/day79_0.png">
+<p>Each cell is how far the expected gradient moves, measured in the true gradient&#x27;s own length. There are two kinds of zero here and both are identities rather than small numbers: both come back as <code>2e-15</code>, which is floating point rather than luck.</p>
+<p><strong>A correct critic is unbiased at every λ</strong> - the first row is zero across, and <code>check()</code> asserts it to 1e-12. That is worth a pause: λ &lt; 1 is not biased by itself. The bias comes entirely from how wrong the critic is.</p>
+<p><strong>λ = 1 is unbiased for any critic at all</strong> - the last column is zero in every row, including for a critic with an rms error of 2.0 (<code>check()</code> covers that too). The next section is why.</p>
+<p><strong>Below 1 that protection goes, and it goes fast.</strong> The values on this grid live between −0.35 and 0.91, and a critic with an rms error of 0.20 moves the expected gradient by <strong>103%</strong> at λ = 0 - further than the gradient&#x27;s own length. That is not noise, it points somewhere else, and nothing in a learning curve distinguishes the two.</p>
+<h2>Why λ = 1 is immune</h2>
+<p>Because at λ = 1 the backward sum telescopes:</p>
+<pre><code>A(λ=1) = G_t − Vhat(s_t) = A(s_t, a_t) − e(s_t)</code></pre>
+<p>where <code>e(s) = Vhat(s) − V(s)</code> is the critic&#x27;s error. The point is that it depends only on <code>s</code>: <strong>all four actions in a square are shifted by the same amount</strong>. And Day 78&#x27;s identity says that anything constant across a square&#x27;s actions multiplies into exactly zero, because of the <code>−π(b|s)</code> inside <code>∇log π</code>.</p>
+<p>So at λ = 1 it does not matter how wrong the critic is - it is only a baseline. Below 1 the error stops appearing purely as <code>e(s)</code> (it bootstraps into different places for different actions) and the protection is gone.</p>
+<h2>What each half costs, and where they cross</h2>
+<p>Bias computed, spread sampled, 30,000 episodes, a critic with rms error 0.05:</p>
+<pre><code>λ     bias / \  ∇J\        spread / \  ∇J\     episodes to be close  uphill with 32  bias, in sems
+----  --------  ----  ---  ----------  ----    --------------------  --------------  -------------
+0     0.257     4.2   18   1.000       10.6
+0.5   0.140     4.6   22   1.000       5.1
+0.9   0.035     8.0   65   0.996       1.1
+0.95  0.018     9.6   92   0.993       0.8
+1     0.000     12.2  148  0.981       0.6</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2079%20-%20actor%20critic%20and%20gae/imgs/day79_1.png">
+<p>&quot;Episodes to be close&quot; is the m at which <code>bias² + variance/m</code> falls to one gradient-length, which is <code>var / (|∇J|² − bias²)</code> - and once the bias alone is already that large, <strong>there is no such m</strong>.</p>
+<p>The last column is the cross-check that earns the word <em>computed</em>: the sampled mean lands where the linear system said it would, 10.6 standard errors away from the true gradient at λ = 0 and within one at λ = 1.</p>
+<p>λ = 1 needs 148 episodes, the same number Day 78 measured for its value-baseline row - but that is this critic being nearly right, not an identity. With the rms 0.20 critic the same λ = 1 costs 157. Swap that critic in (same seed, same 30,000 episodes, only the critic changes):</p>
+<pre><code>λ     bias   spread  episodes
+----  -----  ------  --------
+0     1.028  5.2     never
+0.95  0.073  10.0    101
+1     0.000  12.5    157</code></pre>
+<p>With the good critic, turning the dial down is worth it - λ = 0 needs 18 episodes, an eighth of λ = 1. With the worse one the same square becomes &quot;no number of episodes is enough&quot;. <strong>How far down the dial you can go is a property of your critic, not of the algorithm.</strong></p>
+<h2>Running it for real: A2C</h2>
+<p>In both sections above I handed the critic out. In a real run it starts at zero and is fitted towards the very λ-return it just helped produce - used first, learned after. Each λ gets its own best step size (tuning seeds disjoint from the reported ones), 1,200 episodes, an update every ten:</p>
+<pre><code>λ     lr  median J  mean J  sem     below 0.65  per seed
+----  --  --------  ------  ------  ----------  ---------------------------------------
+0     6   0.729     0.733   0.0027  0/8         0.74 0.73 0.73 0.73 0.74 0.74 0.73 0.73
+0.5   24  0.738     0.737   0.0026  0/8         0.73 0.73 0.74 0.73 0.74 0.74 0.74 0.73
+0.9   12  0.735     0.660   0.0518  2/8         0.74 0.51 0.74 0.74 0.73 0.74 0.72 0.36
+0.95  6   0.733     0.678   0.0375  2/8         0.74 0.51 0.74 0.74 0.73 0.74 0.51 0.73
+1     2   0.716     0.689   0.0291  1/8         0.73 0.71 0.71 0.72 0.70 0.73 0.49 0.73</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2079%20-%20actor%20critic%20and%20gae/imgs/day79_2.png">
+<p>Read the per-seed column before the means. A step size tuned on four seeds can still fail one of the eight reported runs, which is why three of these means sit so far below their medians. On medians, λ = 1 is at 0.716 against 0.738 for λ = 0.5. Day 78 measured 0.703 for that same weight in the same budget; today it reaches 0.716, and the difference is mostly that the step-size grid below runs further.</p>
+<pre><code>λ     0.03   0.1   0.3   1     2     3     6     12     24
+----  -----  ----  ----  ----  ----  ----  ----  -----  -----
+0     −0.30  0.48  0.67  0.71  0.73  0.73  0.74  0.74   0.73
+0.5   −0.15  0.49  0.66  0.72  0.73  0.74  0.74  0.74   0.74
+0.9   −0.08  0.47  0.64  0.71  0.73  0.73  0.74  0.74   0.44
+0.95  −0.08  0.47  0.64  0.71  0.73  0.73  0.74  0.57   0.12
+1     −0.11  0.46  0.63  0.71  0.72  0.62  0.44  −0.18  −0.83</code></pre>
+<p>That is the whole sweep, as medians over the tuning seeds. Every row climbs and then falls over, and <strong>where it falls over moves with λ</strong>: taking &quot;still works&quot; to mean within 0.01 of that row&#x27;s own best, the largest step that still works is 12, 24, 12, 6 and 2 as λ goes 0, 0.5, 0.9, 0.95, 1. From λ = 0.5 onwards that tracks the spread column above (4.2, 4.6, 8.0, 9.6, 12.2); λ = 0 and λ = 0.5 are not separable, which is what 4.2 against 4.6 would predict.</p>
+<p>So what the smaller spread buys is not score directly - it is how big a step survives. The first version of this sweep stopped at 3.0, where every λ &lt; 1 was still climbing, and duly reported that they all &quot;chose&quot; 3. That was the edge of the grid talking.</p>
+<h2>Four ways this goes wrong without an error message</h2>
+<p><strong>(a) Treating a clock as the world ending.</strong> This is Day 71&#x27;s section living inside a gradient. When an episode is cut off by a time limit the future still exists, so the last delta&#x27;s bootstrap should be <code>gamma × Vhat(where it stopped)</code>; treating it as terminal sets that to zero.</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2079%20-%20actor%20critic%20and%20gae/imgs/day79_3.png">
+<pre><code>clock  cut off  bias  sems  uphill  bias, no bootstrap  sems  uphill
+-----  -------  ----  ----  ------  ------------------  ----  ------
+6      77.0%    0.50  13.1  0.997   0.70                5.7   0.952
+10     28.1%    0.23  3.5   0.989   0.93                7.7   1.000
+20     1.6%     0.07  0.9   0.995   0.12                1.3   0.997
+none   0.0%     0.08  0.9   0.997   0.08                0.9   0.997</code></pre>
+<p>The last row is the floor of the measurement: with no clock both read 0.08, which is what 12,000 episodes of noise looks like - and the <code>sems</code> columns say which rows are readings at all. Only 6 and 10 are resolved; the 20 row sits inside the floor. A clock that cuts 28% of episodes costs 23% of the gradient with the term and <strong>93%</strong> without it, a factor of four from one missing term.</p>
+<p>Now look at the uphill columns, because that is where this becomes silent: at a limit of 10 the <strong>four-times-more-biased estimator points uphill 1.000 of the time against 0.989 for the correct one</strong>. The handiest metric anyone would reach for prefers the bug.</p>
+<p>And read the first row before concluding that bootstrapping rescues a clock. At a limit of 6, 77% of episodes are cut and <strong>even the perfectly correct version is still 50% off</strong>. The control says what that is: rerun that row with a <em>correct</em> critic, where a bootstrapped cut-off leaves no critic error at all, and it still reads 0.52 (13.6 sems). That residual is the clock changing which squares you stand on - a changed distribution, not a missing term, and no bootstrap value repairs it.</p>
+<p><strong>(b) Fitting the critic on the batch it is about to be subtracted from.</strong> Wrong in principle - the critic is correlated with the very returns it will be subtracted from - but this world cannot see it: 0.730 against 0.730, a gap of 0.0006 against a combined standard error of 0.0035, which is 0.2 of them. Reported because the measurement was run, not because it found anything.</p>
+<p><strong>(c) Dividing a batch of advantages by their own spread.</strong> 0.737 against 0.730: a gap of 0.0075 against a combined standard error of 0.0035, 2.1 of them - suggestive, and not something eight seeds can carry. What <em>is</em> visible is the <strong>step size</strong>: normalising rescales the gradient, and the tuned step moves from 3 to 1. Anyone comparing the two at a fixed step size is measuring that rescaling.</p>
+<p><strong>(d) Treating λ and γ as two dials of the same kind.</strong> They are not:</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2079%20-%20actor%20critic%20and%20gae/imgs/day79_4.png">
+<p>With a correct critic, every λ from 0 to 1 produces the <strong>same</strong> expected gradient - largest disagreement <code>3.5e-17</code>, which is bitwise. λ changes nothing about what is being estimated. γ is part of the question:</p>
+<pre><code>γ     V(start)  the optimal policy
+----  --------  ------------------
+0.5   −0.0440   &gt;&gt;&gt;^^^&gt;^v
+0.9   +0.3739   &gt;&gt;&gt;^^^&gt;^&lt;
+0.99  +0.6976   &gt;&gt;&gt;^^^&lt;^&lt;
+1     +0.7453   &gt;&gt;&gt;^^^&lt;&lt;&lt;</code></pre>
+<p>Four rows, four different optimal policies. A discount that is too impatient does not estimate the answer badly - it answers a different question, and answers it well.</p>
+<h2>Where this leads</h2>
+<p>What is new today is the critic: a table that predicts the return, so the weight stops being the return itself, with λ saying how much of the real return is still in there. What carries over is Day 78&#x27;s baseline identity - the reason λ = 1 is immune - and Day 74&#x27;s λ, now averaging advantages rather than returns.</p>
+<p>The cost is <strong>bias you cannot see</strong>. With a wrong critic and λ &lt; 1 the gradient does not become noisy, it points somewhere else, and a learning curve shows the two the same way. That is why a whole section here went into computing the bias rather than racing the variants.</p>
+<p>What it buys is an advantage small enough and cheap enough to be clipped and reused several times over, which is exactly what the trust-region family needs.</p>
+<p>The runnable module, the notebook, and an interactive page that animates every table above are in the repo: <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2079%20-%20actor%20critic%20and%20gae">day 79 on GitHub</a></p>
+</body>
+</html>

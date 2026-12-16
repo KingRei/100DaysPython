@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>Day 78 — REINFORCE：直接對策略做梯度上升，不經過值函數</title>
+<style>
+body   { max-width: 46rem; margin: 3rem auto; padding: 0 1.5rem;
+         font-family: Georgia, 'Times New Roman', serif; font-size: 20px;
+         line-height: 1.7; color: #191919; background: #fff; }
+h1     { font-size: 2.1em; line-height: 1.2; margin: 0 0 .6em; }
+h2     { font-size: 1.5em; line-height: 1.3; margin: 1.8em 0 .4em; }
+h3     { font-size: 1.2em; margin: 1.5em 0 .3em; }
+p      { margin: 0 0 1.2em; }
+a      { color: #191919; }
+img    { max-width: 100%; display: block; margin: 1.6em auto; }
+pre    { background: #f2f2f2; border-radius: 4px; padding: 1em 1.2em;
+         overflow-x: auto; font-size: 15px; line-height: 1.5;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; }
+code   { background: #f2f2f2; padding: .1em .35em; border-radius: 3px;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; font-size: .85em; }
+pre code { background: none; padding: 0; font-size: inherit; }
+blockquote { border-left: 3px solid #191919; margin: 0 0 1.2em; padding-left: 1.2em;
+             font-style: italic; }
+hr     { border: none; border-top: 1px solid #ddd; margin: 2.5em 0; }
+li     { margin: .3em 0; }
+</style>
+</head>
+<body>
+<h1>Day 78 — REINFORCE：直接對策略做梯度上升，不經過值函數</h1>
+<p>程式碼：<a href="https://github.com/KingRei/100DaysPython/tree/master/day%2078%20-%20policy%20gradient">day 78 on GitHub</a></p>
+<p><em>100 Days of Python - day 78</em></p>
+<p>每次煮完飯，家人給你一個分數。你不會去幫每道菜的每個步驟打分——那是一張 Q 表——你只會記得 「那天多放了蒜，大家吃得比較開心，下次就多放一點」。這就是今天的演算法：不估值，直接調整你 下次比較可能做哪件事。</p>
+<p>麻煩的地方在於，如果你家人很客氣，每道菜都給八十分，那你會把那天做過的每一件事都加強一次， 包括忘記關火那一件。要讓「我做過這件事」變成「這件事比平常好」，你得先知道平常大概幾分。那個 「平常幾分」就是 baseline，而今天有一半的篇幅都在講它——包括一種看起來更聰明、實際上會讓整個 演算法停止運作的減法。</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2078%20-%20policy%20gradient/imgs/day78_lead.png">
+<p>一個 pass：跑幾個回合、給每一步一個權重、把權重乘上 <code>∇log π</code> 加起來、往那個方向走一步。 整篇文章就是在問「權重該放什麼」，以及「放錯了會怎樣」。</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2078%20-%20policy%20gradient/imgs/day78_overview.png">
+<h2>從「學一個值」換成「學一個策略」</h2>
+<p>Day 73 在規則已知時把 MDP 解出來，Day 74 到 Day 77 都是從經驗估一個值——<code>V(s)</code> 或 <code>Q(s,a)</code> 或整個分布——然後用 <code>argmax</code> 把策略讀出來。那條路有一個前提：你得有辦法對所有動作取 <code>argmax</code>。動作一旦變成連續的、或者是一整句話，這個前提就沒了。</p>
+<p>今天把順序倒過來。策略自己有參數，而那些參數被「這個策略能收到多少獎勵」推著走。</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2078%20-%20policy%20gradient/imgs/day78_7.png">
+<p>世界還是 Day 73 的那個格子——<strong>Russell 與 Norvig 在 AIMA 第 17 章的 4x3 世界（圖 17.1）</strong>， 不是我編的。整套規則是這樣（這張圖是 Day 73 的）：</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2073%20-%20markov%20decision%20processes/imgs/day73_rules.png">
+<p>用文字再講一次：三列四行、第二列第二行是一堵牆；左下角出發；右上角 <strong>+1</strong>、它正 下方 <strong>−1</strong>，踩到任何一個這回合就結束，所以要做決定的格子只有 <strong>9</strong> 個。每一格可以選上、右、 下、左；你選的方向只有 <strong>80%</strong> 真的發生，左右各 10%；滑進牆裡或滑出邊界就<strong>留在原地、錢照 付</strong>；每踩上一個非終點格 <strong>−0.04</strong>，折扣 <code>gamma = 1</code>。（跟書上唯一的差別是記帳：獎勵算在你 落地的那一格，所以這裡每個值都比書上高 0.04，最佳策略相同。）</p>
+<p>策略就是 9 × 4 = 36 個數字，過一層 softmax 變成機率。</p>
+<pre><code>def evaluate(theta):                      # 全程零抽樣
+    pi     = softmax(theta)
+    Ppi    = np.einsum(&#x27;sa,sat-&gt;st&#x27;, pi, P)
+    V      = np.linalg.solve(I - Ppi, (pi * R).sum(axis=1))
+    Q      = R + P @ V
+    visits = np.linalg.solve((I - Ppi).T, e_start)   # 每回合平均踩過幾次
+    grad   = visits[:, None] * pi * (Q - V[:, None])
+    return grad, V[START]                            # J(theta) = V_pi(start)</code></pre>
+<p>這個格子小到真正的梯度可以用線性代數寫出來，所以今天每一個抽樣出來的梯度都有尺可以量。</p>
+<pre><code>策略                               J(theta)
+---------------------------------  --------
+四個動作等機率                     −1.5473
+精確梯度上升跑完                   0.7447
+任何策略的上限（Day 73 解出來的）  0.7453</code></pre>
+<p>後面兩個差 0.0006，而且永遠會差：softmax 到不了機率 1，所以這個策略家族裡根本沒有那個最佳解， 只能越靠越近。這不是沒學好，是你選的表示法的上限。</p>
+<p>另外注意那個精確梯度長什麼樣：<code>visits(s) × π(a|s) × (Q(s,a) − V(s))</code>。最後那一項就是 advantage——<strong>baseline 不是一個外掛技巧，它本來就在真正的梯度裡</strong>。等一下會回來。</p>
+<h2>那一行：微分要落在 log 機率上，不是落在樣本上</h2>
+<p>要最佳化的東西是 <code>E[f(a)]</code>，其中 <code>a</code> 是從 <code>π(θ)</code> <strong>抽</strong>出來的。抽樣這個動作不能微分，所以 有兩個候選做法，而只有一個會動。</p>
+<p>先看不會動的那個。把骰子固定住（同一串亂數），然後把 <code>θ</code> 推一點點，看平均值怎麼變：</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2078%20-%20policy%20gradient/imgs/day78_0.png">
+<p>左邊那張圖是把視窗放大到只有 0.005 寬才看得出來的樣子：它是階梯，不是曲線。抽出來的動作是 整數，只有在越過某個門檻時才會跳；在那之間，平均值一動也不動。把 <code>θ</code> 推 <code>1e-6</code>，200,000 次 抽樣裡有 <strong>0 次</strong>換了動作（推 0.05 時有 18,625 次，所以階梯確實存在，只是很遠）。於是 「對樣本微分」整欄都是精確的 0.0000，而且再多抽樣也不會變。</p>
+<p>會動的那個，是把微分從「抽出來的動作」搬到「抽它的那個機率」上：</p>
+<pre><code>d/dθ E[f(a)] = E[ f(a) · d/dθ log π(a) ]</code></pre>
+<p>右邊只需要你會抽樣、會讀分數。<strong><code>f</code> 從頭到尾只被讀，不被微分</strong>，所以它可以是一個模擬器、一個 遊戲、或一個人給的評分。這一行就是 REINFORCE，也是今天剩下所有東西的來源。</p>
+<h2>同一個回合，五種權重</h2>
+<p>有了那一行，每一步要乘的那個「這一步有多好」就自由了。五個候選，全部讀同一批回合，所以下面 每一個差別都是權重造成的，不是運氣造成的：</p>
+<pre><code>w = G[0]              # 整段回合的報酬
+w = G[t]              # reward to go
+w = G[t] - (b + shift)        # 減一個常數
+w = G[t] - (V[s] + shift)     # 減這一格的平均
+                              # shift 是下一節那個旋鈕：一個 baseline
+                              # 本來就會學到它，所以這裡直接加進去
+w = G[t] - Q[s, a]    # 看了動作的 baseline
+g[s, a] += w
+g[s]    -= w * pi[s]  # dlogpi 的 -pi 那一半</code></pre>
+<p>策略固定在「精確梯度上升走了十步」的地方（J = 0.5699、每回合平均 9.4 步、|∇J| = 0.0843）， 跑 30,000 個回合：</p>
+<pre><code>權重                        偏差    （幾個標準誤）  要幾個回合       32 回合指對方向
+--------------------------  ------  --------------  ---------------  ---------------
+整段回合的報酬              0.0068  0.9             269              0.898
+reward to go                0.0075  0.8             366              0.863
+＋ 常數 baseline            0.0040  0.6             171              0.975
+＋ V(s) baseline            0.0038  0.6             148              0.980
+＋ Q(s,a) baseline（錯的）  0.0854  15.1            136（沒有意義）  0.411</code></pre>
+<p>「要幾個回合」是指雜訊累積到跟梯度本身一樣大所需的回合數（總變異數除以 |∇J| 平方），越小 越好。最後一列的 136 是整欄最小的數字，而且毫無意義：一個沒有平均的估計式，沒有東西可以 收斂過去。</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2078%20-%20policy%20gradient/imgs/day78_1.png">
+<p>前四列都是無偏的——每一列的平均都落在精確梯度的一個標準誤之內。順便記下一件之後會用到的事： <strong>reward to go 在這個格子上的變異數反而比較差</strong>（366 對 269）。</p>
+<p>第五列是要盯著看的那一列。減掉 <code>Q(s,a)</code> 看起來比減 <code>V(s)</code> 更聰明：它是對這一步報酬最準的 預測。問題是 <code>E[G_t | s, a]</code> <strong>就是</strong> <code>Q(s,a)</code>，所以這個權重對每個動作的平均都是零，整個 估計式的平均也是零：它的平均長度只有 0.0043，而真正的梯度長度是 0.0843。它不是比較吵，是 <strong>根本沒有方向</strong>——32 個回合指對方向的比例 0.411，比丟銅板還差。</p>
+<p>那為什麼減 <code>V(s)</code> 可以、減 <code>Q(s,a)</code> 不行？因為</p>
+<pre><code>Σ_a π(a|s) · d/dθ log π(a|s) = Σ_a d/dθ π(a|s) = d/dθ 1 = 0</code></pre>
+<p>九個格子、三十六個參數裡，這個和的最大值是 1.39e-16。只要減掉的東西在一個格子裡對所有動作 都一樣，它乘上去就剛好加零；一旦那個東西會因為你挑了哪個動作而改變，這個恆等式就沒了。</p>
+<h2>兩個不改變任何答案的旋鈕</h2>
+<p>接下來兩個改動都有一個共同性質：<strong>它們讓真正的梯度一個位元都沒變</strong>，卻各自毀掉一種權重。</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2078%20-%20policy%20gradient/imgs/day78_2.png">
+<p>下面兩張表跟上一節是<strong>同一次執行</strong>（同一個 seed、同樣 30,000 個回合），所以 <code>c = 0</code> 那一列 會跟上面完全對上。</p>
+<p>第一個是起點的收費站：回合一開始離開起點時丟一次硬幣，付 <code>+c</code> 或 <code>−c</code>。沒有任何動作能影響 它，所以它對每個 advantage 的貢獻都是零。</p>
+<pre><code>c   整段報酬  reward to go  ＋V(s) baseline
+--  --------  ------------  ---------------
+0   269       366           148
+1   840       420           197
+2   2,555     591           368
+5   14,528    1,792         1,567
+10  57,243    6,078         5,852</code></pre>
+<p>這就是上一節那個「reward to go 反而比較差」的另一面：它值錢的時機，是雜訊落在<strong>決定之前</strong>的 時候。<code>c = 10</code> 時它省下 9.4 倍的回合，因為硬幣只丟一次、而且丟在第一步之前，所以第一步以後 的每一步都可以把它丟掉——只有第一步丟不掉，因為那一步真的發生在硬幣之前。</p>
+<p>這個倍數跟機制是綁在一起的，要一起檢查：這份程式的第一版把硬幣改成「每次踩到起點都丟」，而 agent 會走回起點，結果平均 9.4 步裡有 2.3 步仍然帶著硬幣，倍數就從 9.4 掉到 3.2。</p>
+<p>而 baseline 在這裡幾乎買不到東西（5,852 對 6,078）：沒有任何「你站在哪一格」的函數猜得到 一個硬幣。</p>
+<p>第二個是回合結束時發一個常數，每個報酬都平移一樣多：</p>
+<pre><code>c   reward to go  ＋常數 baseline  ＋V(s) baseline
+--  ------------  ---------------  ---------------
+0   366           171              148
+1   1,620         171              148
+5   18,116        171              148
+20  243,590       171              148</code></pre>
+<p>沒有 baseline 的那一欄照 <code>c</code> 的平方成長，32 個回合指對方向的比例從 0.86 掉到 0.53——丟銅板。</p>
+<p>有 baseline 的那兩欄從頭到尾一個數字都沒動，而<strong>那是恆等式，不是量測</strong>：這裡的 baseline 是 被直接「加上」那個常數的（那正是一個真的去擬合的 baseline 會收斂到的值），所以兩欄是對到小數 第九位，而不是「在雜訊範圍內相同」。真正量出來的版本在下一節：一個必須從同一批資料把常數學 起來的 baseline，救回大部分的傷害，不是全部。</p>
+<p>這就是開頭那個「家人每道菜都給八十分」的情況：沒有減掉平常值，每一個做過的動作都被往上推， 好動作跟壞動作的差別變成兩個大數字之間的小差額。</p>
+<p>兩個旋鈕修的是不同的東西：一個是時間（雜訊在決定之前還是之後），一個是水準（有沒有減掉平常 值）。它們互相補不了對方。</p>
+<h2>學習曲線上看得到嗎</h2>
+<p>要比兩個估計式，得先讓每一個用自己的最佳步長——用同一個步長比，量到的是步長。</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2078%20-%20policy%20gradient/imgs/day78_6.png">
+<p>掃過 lr = 0.03 / 0.1 / 0.3 / 1 / 3（四個調校用的 seed，與下面八個 seed 不重疊），然後用各自 最好的步長跑八個新 seed、1,200 個回合，每十個回合更新一次：</p>
+<pre><code>權重               lr    中位數 J  平均 J  低於 0.65  每個 seed
+-----------------  ----  --------  ------  ---------  -----------------------------------------------
+整段回合的報酬     0.3   0.616     0.612   8/8        0.63 0.61 0.64 0.55 0.61 0.60 0.62 0.64
+reward to go       1     0.699     0.703   0/8        0.70 0.72 0.72 0.69 0.71 0.70 0.70 0.70
+＋ 常數 baseline   1     0.700     0.680   1/8        0.71 0.70 0.70 0.72 0.68 0.52 0.69 0.72
+＋ V(s) baseline   1     0.703     0.659   2/8        0.71 0.71 0.69 0.70 0.51 0.72 0.52 0.71
+＋ Q(s,a)（錯的）  0.03  −1.590    −1.582  8/8        −1.42 −1.45 −1.59 −1.71 −1.59 −1.53 −1.72 −1.65</code></pre>
+<p>中間三列分不開：中位數差 0.003，每個 seed 的點互相疊在一起，說誰贏就是在讀雜訊。</p>
+<p>第一列落在三個中位數之下，也落在 reward to go 的每一個 seed 之下——但<strong>不是</strong>落在兩個 baseline 列的每一個 seed 之下，那兩列自己有一個 0.52 和一個 0.51。</p>
+<p>「它為什麼比較慢」要講得小心。它在 lr = 1 的平均只有 0.040，但那個平均是一次爆掉撐出來的： 那一格的四個調校 seed 是 0.714、−1.967、0.699、0.713。四次裡有三次都到 ~0.71，跟其他人一樣。 用平均來排步長，自然就把 lr = 0.3 發給它，而小步長就是慢——所以能講的是<strong>尾巴</strong>，不是典型的 那一次。</p>
+<p>對照組也這樣說。四種權重全部用同一個 lr = 0.3、各八個 seed：</p>
+<pre><code>權重（全部 lr = 0.3）  平均 J  sem
+---------------------  ------  ------
+整段回合的報酬         0.6119  0.0104
+reward to go           0.6242  0.0060
+＋ 常數 baseline       0.6228  0.0054
+＋ V(s) baseline       0.6291  0.0051</code></pre>
+<p>前兩列差 0.0123，合併標準誤 0.0120——剛好一個標準誤，照這一頁其他地方用的規矩，那裡什麼都 不能說。剩下能說的比較窄但比較有用：<strong>第三節剛剛給過整段報酬比較小的變異數</strong>，而它仍然是唯一 一個不能用別人那個步長跑的。變異數欄不是一個估計式的完整描述，它能忍受多大的步長也是成本的 一部分。</p>
+<p>「低於 0.65」那一欄在這張表裡代表兩種不同的事，所以每個 seed 的數字一定要印出來：第一列是 八個全部落在 0.55–0.64，那是<strong>整體偏慢</strong>；第三、四列是一兩次掉到 0.52、其餘都在 0.70，那是 <strong>押錯了路線</strong>，下一節就是在講那件事。</p>
+<p>第五列是唯一會動的：它不是停住，是亂走——一個沒有平均、變異數卻很大的估計式，就是參數空間裡 的隨機漫步。</p>
+<p>把常數 5 加回每個報酬，重新調步長跑 1,500 個回合，同樣八個 seed：reward to go 的中位數掉到 0.380，兩個 baseline 則是 0.651 與 0.653。三者都低於沒有常數時的 0.703——baseline 擋掉了大 部分的傷害，不是全部。</p>
+<h2>推力在最需要的地方消失</h2>
+<p>精確梯度裡有一個 <code>π(a|s)</code> 因子。把一個訓練好的策略其他格子都固定住，只把起點那一格鎖成 「機率 p 走某個動作」：</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2078%20-%20policy%20gradient/imgs/day78_3.png">
+<pre><code>p      押在好動作上的推力  J       押在壞動作上的推力  J
+-----  ------------------  ------  ------------------  ------
+0.25   0.12397             0.5823  0.06096             0.5823
+0.5    0.05621             0.6787  0.12130             0.4830
+0.8    0.01599             0.7236  0.14406             0.2847
+0.95   0.00349             0.7365  0.06378             0.1198
+0.99   0.00067             0.7393  0.01501             0.0627
+0.999  0.00007             0.7399  0.00156             0.0489</code></pre>
+<p>（第一列 p = 0.25 剛好是四個動作一樣的那一列，所以左右兩邊是同一個策略，J 當然一樣。）</p>
+<p>讀右邊那一對，由上往下。修正錯誤的推力的最大值落在 p = 0.8，不是在剛好錯一半的 p = 0.5；而 等到策略有 99.9% 的把握時，推力只剩那個最大值的 <strong>1/92</strong>（比 p = 0.5 那一列小 78 倍）——偏偏 那正是 J 掉到 0.0489、錯得最離譜的那一刻。從外面看，「它不再變了」跟「它對了」長得一模一樣。</p>
+<p>從那個 99% 押錯的策略出發，用 V(s) baseline 跑 1,500 個回合：</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2078%20-%20policy%20gradient/imgs/day78_4.png">
+<pre><code>entropy 加權  中位數 J  低於 0.65  還押在錯的動作  只把起點還原  只留下起點
+------------  --------  ---------  --------------  ------------  ----------
+0             0.539     8/8        0.977           0.726         0.098
+0.01          0.529     7/8        0.974           0.725         0.100
+0.05          0.708     1/8        0.051           0.726         0.724</code></pre>
+<p>最後兩欄是把「修好了」跟「繞過去了」分開的對照組。把跑完的策略拿來，只<strong>把起點那一格換回 訓練好的那一列</strong>：每一列都讀到大約 0.726，這只說明「剩下的落差住在那一格」，三列分不出差別。 反過來——<strong>只留下這次跑出來的起點那一格，其他全部還原</strong>——三列就分開了：沒有 entropy 加權是 0.098 與 0.100，有加權是 0.724。</p>
+<p>所以沒有加權時那一格從頭到尾沒修好（結束時還有 97.7% 的機率押在錯的動作上），它自己單獨幾乎 一文不值；從 0.0627 爬到 0.539 的那一段，全部是<strong>其他格子</strong>學會跟這個錯誤共存換來的。 entropy 加權買的是「晚一點才變確定」，久到足以真的把那一格修好，而帳單是天花板：0.708 而不是 0.739，因為它現在被付錢要求保持不確定。</p>
+<h2>資料什麼時候過期</h2>
+<p>上面每一個數字都來自「用正在被微分的那個策略」跑出來的回合。走一步，桌上那批資料描述的策略 就不存在了。</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2078%20-%20policy%20gradient/imgs/day78_5.png">
+<p>收集一次 4,000 個回合，然後用它連續更新 16 次：那批固定資料跟<strong>當下</strong>策略的真梯度的夾角 餘弦從 0.983 掉到 0.962，J 則從 0.5699 爬到 0.6462。資料確實會過期，但在策略只走了這麼一點 的情況下，過期得很慢。</p>
+<pre><code>重複用幾次  中位數 J（lr = 1）  低於 0.65  中位數 J（lr = 1/k）  低於 0.65
+----------  ------------------  ---------  --------------------  ---------
+1           0.703               1/6        0.703                 1/6
+2           0.375               5/6        0.700                 0/6
+4           0.313               6/6        0.685                 2/6
+16          −1.147              6/6        0.583                 3/6</code></pre>
+<p>左邊那欄自己不能當證據：k 次更新在同一個步長下，等於把參數推了 k 倍遠，所以那個崩掉大部分 是步長。右邊那欄是對照組——k 次更新、每次步長 lr/k，總共走的距離跟一次 lr 差不多——而重複 使用真正的代價就顯示在那裡：0.703 掉到 0.583，六次裡有三次收在 0.65 以下。</p>
+<p>兩欄各講一件事，都要看：左邊大部分是步長，右邊是扣掉步長之後剩下的東西。這件事很容易弄錯—— 這個實驗的第一版只在每批資料開頭讀一次策略，那會讓「k 次 lr/k」在代數上跟「一次 lr」完全 相同，於是對照組回來是一條完美的水平線，而理由跟強化學習一點關係都沒有。</p>
+<p>這也是為什麼文獻裡的解法不是「每次更新都重收資料」，而是「重複用，但別讓策略在這期間走太 遠」：一個 importance ratio 把新舊策略的差距補回來，再加一個限制管住一批資料能把你推多遠。 actor-critic 把 <code>G_t</code> 換成一個學出來的 critic，GAE 在兩者之間插值，而 clipped ratio 就是 那個「別走太遠」的便宜版本。</p>
+<h3>四個不會報錯的壞法</h3>
+<p><strong>用一個看得到動作的 baseline。</strong> <code>E[G | s, a] = Q(s,a)</code>，所以估計式的平均整個消失，而它 還是會動——只是變成隨機漫步。</p>
+<p><strong>報酬全是同號又很大的時候不減東西。</strong> 一個在真值上完全免費的常數，讓需要的回合數變成 666 倍。「我做過這件事」要先減掉平常值，才會變成「這件事比平常好」。</p>
+<p><strong>用同一個步長比兩個估計式——或是用不同的步長，卻不講。</strong> 兩件事都要做：各自掃步長，才看得出 有一個不能用大步；再用同一個步長跑一次對照，才知道同樣條件下的差距只有一個標準誤。</p>
+<p><strong>把「不再變」當成「收斂」。</strong> 99.9% 押錯時拿到的推力只有最大值的 1/92，而那正是錯得最嚴重 的時刻。</p>
+<p><strong>把機制當成已經驗證過的事。</strong> 收費站那一節的 9.4 倍，整個建立在「硬幣只丟一次」上；改成每次 經過起點都丟，倍數就剩 3.2。解釋跟數字要互相對帳。</p>
+<h2>它接到哪裡去</h2>
+<p>今天多出來的東西是：策略自己有參數，而且是被一個分數（不是一張值表）推著走。帶過來的東西是 報酬 <code>G_t</code>，以及「真正想要的是 advantage」這件事——精確梯度本來就是 <code>visits(s) × π(a|s) × A(s,a)</code>。</p>
+<p>代價是整篇文章都是 on-policy 的：一批資料只值一次誠實的更新。想從同一批資料多榨幾步，就需要 一個修正項和一條韁繩，而那正好是信賴域那一整支方法在做的事。換回來的是你不再需要對動作取 <code>argmax</code>——連續控制、結構化的輸出、以及「只能被評分、不能被微分」的目標，都是從這一行開始的。</p>
+<p>程式碼、notebook，以及把上面每一張表都動畫化的互動頁面都在 repo 裡： <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2078%20-%20policy%20gradient">day 78 on GitHub</a></p>
+</body>
+</html>

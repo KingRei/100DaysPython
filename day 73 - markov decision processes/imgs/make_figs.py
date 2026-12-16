@@ -21,6 +21,10 @@ PI_STAR = M.greedy(V_STAR)
 OUT = M.outcomes(PI_STAR)
 
 CELL = 0.86
+# where the world comes from - it is not invented here
+CREDIT = ("Russell & Norvig's 4x3 world (AIMA figure 17.1); the step cost "
+          "here is charged on the square you land on, so every value sits "
+          "0.04 above the book's")
 
 
 def grid(ax, x0, y0, pi=None, V=None, cell=CELL, fs=11):
@@ -63,6 +67,7 @@ def intro():
          'process: this square and this action are enough to say what happens '
          'next, and the route here adds nothing', size=10.4, color=TEAL_L,
          glowing=False)
+    text(ax, 6.5, 6.54, "%s" % CREDIT, size=9.4, color=GREY_L, glowing=False)
 
     def band(y, n, label):
         text(ax, 0.42, y, '%d' % n, size=13, color=AMBER, ha='left')
@@ -171,6 +176,8 @@ def overview():
 
     # ================================================= 2. the transition
     band(9.90, 2, 'the transition, on the actual world')
+    text(ax, 12.55, 9.90, "Russell & Norvig's 4x3 world, AIMA figure 17.1",
+         size=10, color=GREY_L, ha='right', glowing=False)
     cell, gx, gy = 1.00, 1.00, 6.55
     grid(ax, gx, gy, cell=cell, fs=10)
     src = M.START
@@ -294,9 +301,10 @@ def overview():
 
 def fig0():
     """The algorithm in one picture: one slippery step and its backup."""
-    fig, ax = canvas(11.6, 5.6, xlim=(0, 11.6), ylim=(0.3, 5.8))
+    fig, ax = canvas(11.6, 5.6, xlim=(0, 11.6), ylim=(0.02, 5.8))
     text(ax, 5.8, 5.45, 'one square, one action, and the number it produces',
          size=14)
+    text(ax, 5.8, 0.18, "%s" % CREDIT, size=9.4, color=GREY_L, glowing=False)
     s, a = (1, 2), 0
     end = grid(ax, 0.6, 1.35, pi=None, V=V_STAR)
     x = 0.6 + s[1] * CELL
@@ -461,3 +469,100 @@ if __name__ == '__main__':
     intro()
     overview(); fig0(); fig1(); fig2(); fig3(); fig4()
     print('wrote 7 figures')
+
+
+def rules():
+    """day73_rules: the whole game in one picture - every number from mdp.py."""
+    fig, ax = canvas(12.8, 7.6, xlim=(0, 12.8), ylim=(0.10, 7.70))
+    text(ax, 6.4, 7.55, 'the rules, in full', size=15)
+    text(ax, 6.4, 7.17, CREDIT, size=9.4, color=GREY_L, glowing=False)
+
+    # ---------------------------------------------------------------- map
+    cell = 1.02
+    gx, gy = 0.70, 2.85
+    grid(ax, gx, gy, cell=cell, fs=13)
+    sx = gx + M.START[1] * cell + cell / 2
+    sy = gy + (M.ROWS - 1 - M.START[0]) * cell + cell / 2
+    text(ax, sx, sy, 'start', size=10.5, color=AMBER, glowing=False)
+    # the wall
+    wx = gx + 1 * cell + cell / 2
+    text(ax, wx, 2.50, 'the middle square of the second row is a wall - '
+         'you cannot stand there', size=9.8, color=GREY_L, glowing=False)
+    # the two terminals
+    text(ax, gx + 2.05 * cell, gy + 3 * cell + 0.28,
+         'the +1 ends the episode, and so does the -1', size=10,
+         color=CYAN, ha='left', glowing=False)
+    arrow(ax, (gx + 3.0 * cell, gy + 3 * cell + 0.18),
+          (gx + 3.4 * cell, gy + 3 * cell - 0.08), color=CYAN, lw=1.3)
+    text(ax, gx + 2 * cell, 1.62,
+         '%d squares, %d you can stand on, %d of those are decided in'
+         % (M.ROWS * M.COLS, len(M.S), len(M.S) - len(M.TERMINAL)),
+         size=10.2, color=TEAL_L, glowing=False)
+
+    # ------------------------------------------------------ the slip, big
+    pc = 0.80
+    cx, cy = 6.55, 5.05                      # the square you are standing on
+    text(ax, cx + pc / 2, 6.95, 'you choose "%s" - this is what happens'
+         % M.ANAMES[0], size=11.5, color=TEAL_L, glowing=False)
+    box(ax, cx, cy, pc, pc, label=None, fill=NAVY, edge=AMBER, lw=2.2)
+    dests = [(cx, cy + pc, round(100 * (1 - M.SLIP)), AMBER, '-'),
+             (cx - pc, cy, round(50 * M.SLIP), TEAL, ':'),
+             (cx + pc, cy, round(50 * M.SLIP), TEAL, ':')]
+    for bx, by, pct, col, ls in dests:
+        box(ax, bx, by, pc, pc, label=None, fill='none', edge=col, lw=1.4,
+            ls=ls)
+        arrow(ax, (cx + pc / 2, cy + pc / 2), (bx + pc / 2, by + pc / 2),
+              color=col, lw=1.9, shrinkA=14, shrinkB=14)
+        text(ax, bx + pc / 2, by + pc / 2, '%d%%' % pct, size=12.5, color=col,
+             glowing=False)
+    arrow(ax, (cx + pc / 2, cy - 0.04), (cx + pc / 2, cy - 0.42), color=RED,
+          lw=1.6)
+    cross(ax, cx + pc / 2, cy - 0.60, r=0.15, color=RED)
+    text(ax, cx + pc / 2, cy - 0.94, 'never backwards', size=10,
+         color=RED, glowing=False)
+
+    # -------------------------------------------------------- the bump
+    bx0, by0 = 9.95, 5.05
+    text(ax, bx0 + pc / 2 + 0.60, 6.95, 'and if that walks you into a wall',
+         size=11.5, color=TEAL_L, glowing=False)
+    box(ax, bx0, by0 + pc, pc, pc, label=None, fill=GREY, edge=GREY_L, lw=1.2)
+    box(ax, bx0, by0, pc, pc, label=None, fill=NAVY, edge=AMBER, lw=2.2)
+    arrow(ax, (bx0 + pc / 2, by0 + pc - 0.10), (bx0 + pc / 2, by0 + pc + 0.04),
+          color=RED, lw=1.8)
+    cross(ax, bx0 + pc / 2, by0 + pc + 0.20, r=0.14, color=RED)
+    for k, line in enumerate(['you stay exactly where',
+                              'you were - and the step',
+                              'still costs you %.2f' % M.STEP_COST]):
+        text(ax, bx0 + pc + 0.24, by0 + pc - 0.10 - k * 0.34, line, size=10,
+             color=RED, ha='left', glowing=False)
+    text(ax, bx0 + pc / 2 + 0.60, by0 - 0.60,
+         'the outer edge works the same way', size=9.8, color=GREY_L,
+         glowing=False)
+
+    # ------------------------------------------------------- the ledger
+    region(ax, 5.30, 2.52, 7.20, 1.42)
+    lines = [('what a step pays',
+              'landing on any ordinary square  %+.2f' % M.STEP_COST, TEAL_L),
+             ('', 'landing on the goal  %+.0f      landing on the trap  %+.0f'
+              % (M.GOAL_REWARD, M.TRAP_REWARD), TEAL_L),
+             ('the discount', 'gamma = %g - episodes end on their own, so '
+              'none is needed' % M.GAMMA, GREY_L)]
+    for i, (lab, body, col) in enumerate(lines):
+        y = 3.62 - i * 0.42
+        if lab:
+            text(ax, 5.55, y, lab, size=10, color=AMBER, ha='left',
+                 glowing=False)
+        text(ax, 7.35, y, body, size=10.2, color=col, ha='left',
+             glowing=False)
+
+    text(ax, 6.4, 1.14, 'and "knowing the rules" means exactly this: all of '
+         'it fits in two arrays, P[s, a, s\'] and R[s, a]', size=11,
+         color=CYAN, glowing=False)
+    text(ax, 6.4, 0.72, 'which is %d x %d x %d = %d numbers here, and more '
+         'than there are atoms in the universe for 19x19 Go'
+         % (len(M.S), 4, len(M.S), len(M.S) * 4 * len(M.S)), size=10,
+         color=GREY_L, glowing=False)
+    text(ax, 6.4, 0.28, 'one difference from the book: the step cost is '
+         'charged on the square you land on, so the last step into a terminal '
+         'is free', size=9.6, color=GREY_L, glowing=False)
+    save(fig, os.path.join(HERE, 'day73_rules.png'))

@@ -1,8 +1,8 @@
 // DAY: 73
 // TITLE_ZH: MDP：規則已知時，最好的計畫是算出來的
 // TITLE_EN: Markov decision processes: the best plan, computed rather than learned
-// SUB_ZH: 一個會打滑的 3x4 格子世界：想往上走只有 80% 真的往上，角落有 +1，旁邊就是 -1。轉移機率是寫死的表，所以最好的策略跟它值多少可以直接解出來——這就是後面每個演算法想逼近、卻沒人告訴它規則的那個答案。這一天量的是：價值還在動很久之後策略早就定了、截斷評估會安靜地停在爛策略、以及「一步值多少錢」這一個數字會把計畫整個換掉。
-// SUB_EN: A slippery 3x4 grid: going up works 80% of the time, there is a +1 in one corner and a -1 right next to it. The transition probabilities are a table, so the best policy and what it is worth can be solved exactly - which is the answer every later algorithm is aiming at without being told the rules. Measured here: the policy settles long before the numbers do, truncating the evaluation stops quietly on a worse policy, and one number - what a step costs - changes the plan entirely.
+// SUB_ZH: Russell & Norvig 在 AIMA 第 17 章的那個 4x3 格子世界（圖 17.1），會打滑：想往上走只有 80% 真的往上，角落有 +1，旁邊就是 -1。轉移機率是寫死的表，所以最好的策略跟它值多少可以直接解出來——這就是後面每個演算法想逼近、卻沒人告訴它規則的那個答案。這一天量的是：價值還在動很久之後策略早就定了、截斷評估會安靜地停在爛策略、以及「一步值多少錢」這一個數字會把計畫整個換掉。
+// SUB_EN: Russell & Norvig's 4x3 grid from AIMA chapter 17 (figure 17.1), and it is slippery: going up works 80% of the time, there is a +1 in one corner and a -1 right next to it. The transition probabilities are a table, so the best policy and what it is worth can be solved exactly - which is the answer every later algorithm is aiming at without being told the rules. Measured here: the policy settles long before the numbers do, truncating the evaluation stops quietly on a worse policy, and one number - what a step costs - changes the plan entirely.
 // FOLDER: day%2073%20-%20markov%20decision%20processes
 // MEDIUM: https://medium.com/100-days-of-python
 const VIEW = [9.8, 6.4];

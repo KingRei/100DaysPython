@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>Day 79 — A2C 與 GAE：把梯度裡的報酬換成 critic 的預測</title>
+<style>
+body   { max-width: 46rem; margin: 3rem auto; padding: 0 1.5rem;
+         font-family: Georgia, 'Times New Roman', serif; font-size: 20px;
+         line-height: 1.7; color: #191919; background: #fff; }
+h1     { font-size: 2.1em; line-height: 1.2; margin: 0 0 .6em; }
+h2     { font-size: 1.5em; line-height: 1.3; margin: 1.8em 0 .4em; }
+h3     { font-size: 1.2em; margin: 1.5em 0 .3em; }
+p      { margin: 0 0 1.2em; }
+a      { color: #191919; }
+img    { max-width: 100%; display: block; margin: 1.6em auto; }
+pre    { background: #f2f2f2; border-radius: 4px; padding: 1em 1.2em;
+         overflow-x: auto; font-size: 15px; line-height: 1.5;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; }
+code   { background: #f2f2f2; padding: .1em .35em; border-radius: 3px;
+         font-family: 'SFMono-Regular', Menlo, Consolas, monospace; font-size: .85em; }
+pre code { background: none; padding: 0; font-size: inherit; }
+blockquote { border-left: 3px solid #191919; margin: 0 0 1.2em; padding-left: 1.2em;
+             font-style: italic; }
+hr     { border: none; border-top: 1px solid #ddd; margin: 2.5em 0; }
+li     { margin: .3em 0; }
+</style>
+</head>
+<body>
+<h1>Day 79 — A2C 與 GAE：把梯度裡的報酬換成 critic 的預測</h1>
+<p>程式碼：<a href="https://github.com/KingRei/100DaysPython/tree/master/day%2079%20-%20actor%20critic%20and%20gae">day 79 on GitHub</a></p>
+<p><em>100 Days of Python - day 79</em></p>
+<p>Day 78 的做法是：煮完一餐，等家人給分，然後把那天做過的每件事照「分數減掉平常幾分」去調整。 它會動，但你得等整餐吃完才知道要往哪邊調——而且很慢：純粹用「真的收到多少」要 366 個回合， 估計值才跟梯度本身一樣大，先減掉那格的平常值才降到 148。</p>
+<p>今天多一個人：<strong>有個人會在你端菜出去之前就先說「照你平常的水準，這道大概 80 分」</strong>。於是你不用 等了——嚐一口、看一眼對方的表情，再跟那個預期比一下，馬上就知道這次比平常好還是差。這就是 critic，而「比預期好多少」就是 advantage。</p>
+<p>代價也很具體：如果那個人估得不準，你每一次的「比預期好多少」都會錯，而且錯得很安靜——菜還是 照常上，分數還是照常給，你只是一直往稍微偏掉的方向調。本文有一半在量這件事，而且是<strong>算</strong>出來 的，不是估出來的。</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2079%20-%20actor%20critic%20and%20gae/imgs/day79_lead.png">
+<p>一個 actor、一個 critic，中間一行算術和一個旋鈕。旋鈕往左是「只嚐一口就下判斷」，往右是 「等整餐吃完」——而右端就是 Day 78。</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2079%20-%20actor%20critic%20and%20gae/imgs/day79_overview.png">
+<h2>從「真的收到多少」換成「比預期好多少」</h2>
+<p>Day 78 的梯度長這樣：每一步乘上一個權重 <code>w_t</code>，再乘 <code>∇log π</code>。整篇文章在問的就是 <code>w_t</code> 要放 什麼。那天的答案是 <code>G_t</code>（這一步之後真的收到的報酬）或 <code>G_t − V(s_t)</code>（再減掉這格平常值多少）。</p>
+<p>今天的答案是：讓 critic 預測那個報酬，而 <code>w_t</code> 變成用它的預測組出來的 advantage。</p>
+<pre><code>delta_t = r_t + gamma * V(s_{t+1}) - V(s_t)      # 這一步比預期好多少
+A_t     = delta_t + gamma * lam * A_{t+1}        # 往回掃一次</code></pre>
+<p>第一行叫 <strong>TD error</strong>，Day 74 就見過它；第二行是 <strong>GAE</strong>，而那個 <code>lam</code> 就是 Day 74 的 λ，只是 現在被加權平均的是梯度裡的 advantage，而不是值估計裡的報酬。</p>
+<p>兩端分別是：<code>λ = 0</code> 時 <code>A_t</code> 就是 <code>delta_t</code> 本身——只有一個真實獎勵進去，其餘全靠 critic； <code>λ = 1</code> 時整排往回加起來會<strong>完全消掉中間所有的預測</strong>，剩下 <code>G_t − V(s_t)</code>，也就是 Day 78 那個 baseline 版本。所以今天不是換了一個演算法，是在 Day 78 的右端裝了一個旋鈕。</p>
+<p>世界還是 Day 73 的格子——Russell 與 Norvig 在 AIMA 第 17 章的 4x3 世界（圖 17.1）——理由只有 一個：<strong>真正的梯度解得出來</strong>。規則完整版在這裡：</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2073%20-%20markov%20decision%20processes/imgs/day73_rules.png">
+<p>量測用的策略是「精確梯度上升走十步」那一個：J = 0.5699，真梯度長度 0.0843，任何策略的上限是 0.7453。（書上那一格印的是 0.705：這份程式把每步的代價算在你<strong>落地</strong>的那一格，所以每個值都比 書上高剛好 0.04，最佳策略完全相同。）</p>
+<h2>GAE 是一個旋鈕，不是一個步數</h2>
+<p><code>λ</code> 常被講成「看幾步」，但它不是。把 GAE 展開，它是<strong>每一個 n 步估計式的加權平均</strong>，權重是 <code>(1−λ)λ^(n−1)</code>：</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2079%20-%20actor%20critic%20and%20gae/imgs/day79_5.png">
+<p>這件事我沒有引用論文，是直接對帳的：往回掃那一行跟把每個 n 步估計式加權加起來，兩張表在 <code>λ = 0.3 / 0.7 / 0.9</code> 的最大差距分別是 <code>2.2e-16 / 4.4e-16 / 2.4e-15</code>。所以 <code>λ</code> 不是在選一個 n，是在 決定每個 n 佔多少。</p>
+<h2>這個 critic 要花掉什麼</h2>
+<p>這是今天真正值錢的那一節。GAE(λ) 的<strong>條件平均</strong>滿足一條線性方程：</p>
+<pre><code>D    = R + gamma * P @ Vhat - Vhat[:, None]      # 每個 (s, a) 一個
+d_pi = (pi * D).sum(axis=1)
+u    = solve(I - gamma*lam * Ppi, d_pi)
+A    = D + gamma*lam * (P @ u)</code></pre>
+<p>解開它就直接得到「這個估計式平均會給出什麼梯度」，再跟真梯度比。<strong>這張表裡一個回合都沒有被 抽過</strong>：</p>
+<pre><code>critic 的 rms 誤差  λ=0    λ=0.5  λ=0.9  λ=0.95  λ=0.99  λ=1
+------------------  -----  -----  -----  ------  ------  -----
+0.00                0.000  0.000  0.000  0.000   0.000   0.000
+0.05                0.257  0.140  0.035  0.018   0.004   0.000
+0.20                1.028  0.561  0.141  0.073   0.015   0.000</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2079%20-%20actor%20critic%20and%20gae/imgs/day79_0.png">
+<p>每一格是「期望梯度被挪走多遠」，單位是真梯度自己的長度。三件事掉出來：</p>
+<p>表裡有兩種 0，而且兩種都是恆等式，不是「剛好很小」——兩者的殘差都是 <code>2e-15</code>，也就是浮點數的 零。</p>
+<p><strong>critic 正確時，每個 λ 都無偏</strong>——第一列整排是 0，<code>check()</code> 驗到 1e-12。這點值得停一下：很多 人以為 λ&lt;1 本身就有偏差，其實不是，偏差完全來自 critic 錯了多少。</p>
+<p><strong>λ = 1 對任何 critic 都無偏</strong>——最後一欄在每一列都是 0，連 rms 誤差 2.0 的 critic 也一樣 （<code>check()</code> 一起驗了）。下一節講為什麼。</p>
+<p><strong>往左走，保護就沒了，而且掉得很快。</strong> 這個格子的值落在 −0.35 到 0.91 之間，而一個 rms 誤差 0.20 的 critic 在 λ=0 時把期望梯度挪走 <strong>103%</strong>——比梯度本身還長。那不是變吵，是指到別的地方 去了，而學習曲線上看不出差別。</p>
+<h2>為什麼 λ = 1 是免疫的</h2>
+<p>因為在 λ = 1 時，那一排往回加會 telescope 成</p>
+<pre><code>A(λ=1) = G_t − Vhat(s_t) = A(s_t, a_t) − e(s_t)</code></pre>
+<p>其中 <code>e(s) = Vhat(s) − V(s)</code> 是 critic 的誤差。重點在它只跟 <code>s</code> 有關：<strong>同一格的四個動作被挪 掉的量完全一樣</strong>。而 Day 78 那條恆等式說，任何「對動作為常數」的東西乘進梯度剛好加 0——<code>∇log π</code> 裡那個 <code>−π(b|s)</code> 會把它減掉。</p>
+<p>所以 λ = 1 時 critic 錯多少都沒關係，它只是一個 baseline。λ &lt; 1 時誤差不再只以 <code>e(s)</code> 的形式 出現（它會跟著 bootstrap 進到不同動作的不同位置），保護就消失了。</p>
+<h2>兩邊各要多少，交點在哪</h2>
+<p>偏差是算的，散佈是抽的（30,000 個回合，critic 的 rms 誤差 0.05）：</p>
+<pre><code>λ     偏差 / \  ∇J\        散佈 / \  ∇J\     要幾個回合才夠近  32 回合指對方向  偏差（標準誤）
+----  --------  ----  ---  --------  ----    ----------------  ---------------  --------------
+0     0.257     4.2   18   1.000     10.6
+0.5   0.140     4.6   22   1.000     5.1
+0.9   0.035     8.0   65   0.996     1.1
+0.95  0.018     9.6   92   0.993     0.8
+1     0.000     12.2  148  0.981     0.6</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2079%20-%20actor%20critic%20and%20gae/imgs/day79_1.png">
+<p>「要幾個回合才夠近」是指 <code>bias² + variance/m</code> 掉到一個梯度長度所需的 m，也就是 <code>var / (|∇J|² − bias²)</code>；而一旦偏差本身就有那麼大，<strong>再多回合都不會有那個 m</strong>。</p>
+<p>最後一欄是讓「算出來的」這三個字站得住的那一欄：抽樣出來的平均真的落在線性方程算出的位置上， λ=0 時離真梯度 10.6 個標準誤，λ=1 時在一個以內。</p>
+<p>λ=1 的 148 跟 Day 78 那天量到的 148 是同一個數字，但那是<strong>這個 critic 剛好夠準</strong>，不是恆等式 ——換成 rms 0.20 的 critic，同一個 λ=1 要 157 個回合。把那個 critic 換進來（同一個 seed、同樣 30,000 個回合，只有 critic 不同）：</p>
+<pre><code>λ     偏差   散佈  要幾個回合
+----  -----  ----  ----------
+0     1.028  5.2   永遠不夠
+0.95  0.073  10.0  101
+1     0.000  12.5  157</code></pre>
+<p>在好 critic 下旋鈕往左轉很划算（λ=0 只要 18 個回合，是 λ=1 的 1/8）；critic 一變差，同一格就 變成「再多回合都不夠」。<strong>能往左轉多少是 critic 的性質，不是演算法的性質。</strong></p>
+<h2>真的跑起來：A2C</h2>
+<p>上面兩節的 critic 都是我發的。真跑的時候 critic 從全零開始，而且是用「它剛剛幫忙算出來的那個 λ-return」去配自己——先用、再學。每個 λ 各自調步長（調校 seed 與回報 seed 不重疊），1,200 個 回合，每十個回合更新一次：</p>
+<pre><code>λ     lr  中位數 J  平均 J  sem     低於 0.65  每個 seed
+----  --  --------  ------  ------  ---------  ---------------------------------------
+0     6   0.729     0.733   0.0027  0/8        0.74 0.73 0.73 0.73 0.74 0.74 0.73 0.73
+0.5   24  0.738     0.737   0.0026  0/8        0.73 0.73 0.74 0.73 0.74 0.74 0.74 0.73
+0.9   12  0.735     0.660   0.0518  2/8        0.74 0.51 0.74 0.74 0.73 0.74 0.72 0.36
+0.95  6   0.733     0.678   0.0375  2/8        0.74 0.51 0.74 0.74 0.73 0.74 0.51 0.73
+1     2   0.716     0.689   0.0291  1/8        0.73 0.71 0.71 0.72 0.70 0.73 0.49 0.73</code></pre>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2079%20-%20actor%20critic%20and%20gae/imgs/day79_2.png">
+<p>先讀每個 seed 那一欄再讀平均。用四個 seed 調出來的步長，會有一兩次在正式的八個 seed 上翻車—— 這就是為什麼有三列的平均遠低於自己的中位數。以中位數看：λ=1 是 0.716，λ=0.5 是 0.738。Day 78 在同樣預算下量到的是 0.703，而今天同一個權重到 0.716，差別主要是下面那張步長表掃得比較遠。</p>
+<pre><code>λ     0.03   0.1   0.3   1     2     3     6     12     24
+----  -----  ----  ----  ----  ----  ----  ----  -----  -----
+0     −0.30  0.48  0.67  0.71  0.73  0.73  0.74  0.74   0.73
+0.5   −0.15  0.49  0.66  0.72  0.73  0.74  0.74  0.74   0.74
+0.9   −0.08  0.47  0.64  0.71  0.73  0.73  0.74  0.74   0.44
+0.95  −0.08  0.47  0.64  0.71  0.73  0.73  0.74  0.57   0.12
+1     −0.11  0.46  0.63  0.71  0.72  0.62  0.44  −0.18  −0.83</code></pre>
+<p>這是整個步長掃描（調校 seed 的中位數）。每一列都是先爬、然後翻車，而<strong>翻車的位置跟著 λ 走</strong>： 把「還能用」定義成「跟自己那列的最好值差不到 0.01」，最大還能用的步長依序是 12、24、12、6、2 （λ = 0、0.5、0.9、0.95、1）。從 λ=0.5 開始，這個順序跟上一節的散佈欄（4.2、4.6、8.0、9.6、 12.2）一致；λ=0 跟 λ=0.5 分不出來，而那正是 4.2 對 4.6 會預測的事。</p>
+<p>所以散佈小換到的東西不是直接的分數，是<strong>步長能推到多大還不翻車</strong>。這張表的第一版只掃到 3.0， 而那時每一個 λ&lt;1 都還在往上爬，於是它報告「它們都選了 3」——那是掃描邊界在講話，不是估計式。</p>
+<h2>四個不會報錯的壞法</h2>
+<p><strong>(a) 把時鐘到了當成世界結束。</strong> 這是 Day 71 那一節住進梯度裡的樣子。回合被時鐘切斷時， 「之後還有價值」仍然成立，所以 <code>delta</code> 的最後一項應該是 <code>gamma × Vhat(停下來那一格)</code>；當成 終止就是把它當成 0。</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2079%20-%20actor%20critic%20and%20gae/imgs/day79_3.png">
+<pre><code>時鐘  被切斷  加回來：偏差  標準誤  指對方向  沒加回來：偏差  標準誤  指對方向
+----  ------  ------------  ------  --------  --------------  ------  --------
+6     77.0%   0.50          13.1    0.997     0.70            5.7     0.952
+10    28.1%   0.23          3.5     0.989     0.93            7.7     1.000
+20    1.6%    0.07          0.9     0.995     0.12            1.3     0.997
+沒有  0.0%    0.08          0.9     0.997     0.08            0.9     0.997</code></pre>
+<p>最後一列是量測的地板：沒有時鐘時兩邊都讀到 0.08，那就是 12,000 個回合的雜訊；而標準誤那兩欄 說明哪幾列才是讀數——只有 6 與 10 解析得出來，20 那一列整個落在地板裡。一個切掉 28% 回合的 時鐘，加回來是差 23%，不加回來是差 <strong>93%</strong>——一個漏掉的項差 4 倍。</p>
+<p>然後看「指對方向」那兩欄，這才是它安靜的地方：limit = 10 時，<strong>偏差大四倍的那個版本，32 個 回合指對方向的比例是 1.000，比正確版的 0.989 還高</strong>。最順手的那個指標會告訴你有 bug 的比較好。</p>
+<p>最後，先看第一列再下結論：limit = 6 時 77% 的回合被切，<strong>就算完全正確地加回來也還差 50%</strong>。 對照組說明那是什麼：把同一列換成<strong>正確的 critic</strong>（這時 bootstrap 回去的值一點誤差都沒有）， 它仍然讀到 0.52（13.6 個標準誤）。所以那個殘差是時鐘改掉了你站在哪些格子——分布被改了，不是 哪一項漏了，bootstrap 救不了。</p>
+<p><strong>(b) 用同一批資料先配 critic、再拿它去減。</strong> 這在原理上是錯的（critic 跟它要被減掉的那些 報酬相關），但這個世界量不出來：0.730 對 0.730，差 0.0006 而合併標準誤 0.0035，0.2 個標準誤。 我把它寫出來是因為量了，不是因為量到了什麼。</p>
+<p><strong>(c) 把一批 advantage 除以它自己的標準差。</strong> 0.737 對 0.730，差 0.0075、合併標準誤 0.0035， 2.1 個標準誤——有點意思，但八個 seed 撐不起這個結論。真正看得見的是<strong>步長</strong>：正規化等於把梯度 重新縮放，調出來的最佳步長從 3 變成 1。拿固定步長去比這兩者的人，量到的是這個縮放。</p>
+<p><strong>(d) 把 λ 和 γ 當成同一類旋鈕。</strong> 它們不是：</p>
+<img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2079%20-%20actor%20critic%20and%20gae/imgs/day79_4.png">
+<p>critic 正確時，λ 從 0 到 1 給出<strong>同一個</strong>期望梯度，最大差距 <code>3.5e-17</code>——逐位元。λ 完全不改變 你在估的那個東西。而 γ 是問題的一部分：</p>
+<pre><code>γ     V(起點)  最佳策略
+----  -------  ---------
+0.5   −0.0440  &gt;&gt;&gt;^^^&gt;^v
+0.9   +0.3739  &gt;&gt;&gt;^^^&gt;^&lt;
+0.99  +0.6976  &gt;&gt;&gt;^^^&lt;^&lt;
+1     +0.7453  &gt;&gt;&gt;^^^&lt;&lt;&lt;</code></pre>
+<p>四列，四個不同的最佳策略。折扣調得太短不是「估得比較差」，是<strong>在回答另一個問題</strong>，而且答得 很好。</p>
+<h2>它接到哪裡去</h2>
+<p>今天多出來的是 critic：一張預測報酬的表，於是權重不再是報酬本身，而 λ 決定裡面還留著多少真的 報酬。帶過來的是 Day 78 的 baseline 恆等式（λ=1 免疫的原因）與 Day 74 的 λ（只是現在平均的是 advantage）。</p>
+<p>代價是<strong>你看不見的偏差</strong>。critic 錯了而 λ&lt;1 時，梯度不會變吵，它會指到別的地方去，而學習曲線 上這兩件事長得一模一樣。這也是為什麼今天花了一整節在「把偏差算出來」而不是「跑跑看哪個好」。</p>
+<p>換回來的是一個夠小、夠便宜的 advantage——小到可以被裁切、便宜到一批資料可以重複用好幾次，而 那正是信賴域那一整支方法需要的東西。</p>
+<p>程式碼、notebook，以及把上面每一張表都動畫化的互動頁面都在 repo 裡： <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2079%20-%20actor%20critic%20and%20gae">day 79 on GitHub</a></p>
+</body>
+</html>

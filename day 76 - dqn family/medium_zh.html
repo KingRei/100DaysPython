@@ -29,18 +29,18 @@ li     { margin: .3em 0; }
 <h1>Day 76 — 從表格型 Q-learning 到 Deep Q-Learning (DQN)</h1>
 <p>程式碼：<a href="https://github.com/KingRei/100DaysPython/tree/master/day%2076%20-%20dqn%20family">day 76 on GitHub</a></p>
 <p><em>100 Days of Python - day 76</em></p>
-<p>有一件事，任何一個「本來用試算表記錄、後來想換成一條經驗法則」的人都遇過。試算表是一個案例 一格，所以改其中一格絕對不會弄壞另一格；經驗法則只有幾個旋鈕，所以你每修正一次，它對那些你 當下根本沒在想的案例的答案也會跟著偷偷改變。這是一筆交易，而且買到的東西是有價值的——經驗 法則可以回答一個你從來沒見過的案例。代價是：你再也不能「一次只修一件事」。</p>
-<p>Day 75 是一格一個數字。今天那張表變成一個函數，而這筆交易會露出牙齒。</p>
+<p>Day 75 的 Q-learning 把每一組（狀態, 動作）的值寫在表格自己的一格裡，所以改一格不可能弄壞 另一格。今天那張表換成一個小網路：懸崖的 48 格變成 676 個參數，於是改一格的同時，所有 跟它長得像的格子也會一起被改掉。這個交換是強化學習離得開玩具世界的唯一辦法——網路可以對一個 從來沒見過的狀態給出答案——代價是你再也不能一次只修一件事。</p>
+<p>這篇文章把 DQN 的五個零件逐一拆開量：每一個到底買到了什麼，以及哪些說法量完之後其實站不住。 最後再把<strong>同一份程式碼</strong>指向一個打磚塊遊戲。</p>
 <img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2076%20-%20dqn%20family/imgs/day76_lead.png">
-<p>那個迴圈、把它撐住的那些管線，以及訓練迴圈的五個步驟。這篇文章的後半，會把整套東西指向一個 遊戲。</p>
+<p>一個動作出去、一筆經驗進 buffer；Q 網路給預測、target 網路給標籤；右邊是訓練迴圈的五個步驟。</p>
 <img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2076%20-%20dqn%20family/imgs/day76_overview.png">
-<h2>它在強化學習裡的位置</h2>
+<h2>從一格一個數字，換成一個函數</h2>
 <p>Day 73 在規則已知時解 MDP；Day 74 從回合估一個固定策略；Day 75 從回合學一個策略，用的是表格。 今天的更新式跟 Day 75 一模一樣——</p>
 <pre><code>loss = ( r + gamma * max_b Q_target(s&#x27;, b) - Q(s, a) )^2</code></pre>
 <p>——只是改成用梯度下降去配，而不是寫進某一格。這一個改動是強化學習能離開玩具世界的原因，也是 三件事同時壞掉的原因。</p>
 <p>Sutton 把這個組合叫 <strong>deadly triad（致命三角）</strong>：bootstrap 的目標（你在配的那個標籤是用自己 現在的估計算出來的）、函數近似（參數共用，所以一次更新會動到它根本不是在講的狀態）、以及 off-policy 的資料（那些轉移不是被估的那個策略收集的）。DQN 的前三個零件各對準其中一支： replay buffer 對資料、target network 對 bootstrap、double Q 對「在共用參數的函數上取 max」。 後兩個——dueling 兩頭與 prioritised replay——其實不是在修三角，它們修的是可識別性與樣本效率。 這篇的重點是<strong>把每一個零件量出來</strong>，而不是引用論文。</p>
 <p>世界刻意維持很小：Day 75 的懸崖、48 格，<code>Q*</code> 還是可以用 value iteration 解出來。下面每個數字 都是對著那個精確答案打的分；除非某張表另外註明，否則都是 8,000 步環境互動、8 個 seed，網路是 16 輸入 / 32 隱藏 / 4 輸出的 tanh 網路、Adam <code>lr = 0.01</code>、batch 32、replay 容量 2,000、target network 每 200 次更新複製一次、<code>gamma = 1</code>、<code>eps</code> 在前半段從 0.5 退火到 0.05。</p>
-<h2>這筆交易，用數字看</h2>
+<p>下面先把這個交換用數字講一次。</p>
 <pre><code>def features(s):
     &quot;&quot;&quot;What the network sees: which row and which column, as two one-hots.&quot;&quot;&quot;
     r, c = divmod(s, COLS)
@@ -109,7 +109,8 @@ batch 內部相鄰的比例             96.7%  31.6%</code></pre>
 <pre><code>pick = net.q(x2).argmax(axis=1)              # 線上網路挑動作
 boot = q_next[np.arange(len(pick)), pick]    # target 網路打分</code></pre>
 <p>把這兩件工作拆開就是 Double DQN 的全部：前期的高估從 16.4 砍成 8.3，再花大約三千步降完剩下 的部分——而同一個時間點純 DQN 還在 18.8，正在慢慢相信完自己那個最好聽的錯誤。注意 double 那 一欄之後會略微<strong>負</strong>——把「挑動作」跟「打分」拆開不保證無偏，它只是把那股往上推的系統性力量 拿掉。</p>
-<h2>dueling：兩個頭只有合在一起才有定義</h2>
+<h2>另外兩個零件：dueling 與 prioritised replay</h2>
+<h3>dueling：兩個頭只有合在一起才有定義</h3>
 <img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2076%20-%20dqn%20family/imgs/day76_3.png">
 <pre><code>v = h @ self.p[&#x27;Wv&#x27;] + self.p[&#x27;bv&#x27;]          # 這一格值多少
 adv = h @ self.p[&#x27;Wa&#x27;] + self.p[&#x27;ba&#x27;]        # 每個動作比平均好多少
@@ -125,7 +126,7 @@ return v + centred, (x, h, adv)</code></pre>
 沒有      3.24        0.62  6.611               4.349</code></pre>
 <p>那個 <code>0.000</code> 是算術不是學習：減了平均之後，<code>V = mean_a Q</code> 是公式逼出來的。真正量到的是旁邊 那一欄——沒有減平均時，兩個頭怎麼分那個值就看梯度把它們留在哪，而這個分法在不同 seed 之間可以 差到 4.3。沒有任何警告。它會開始有影響，是在有人把 V 那一頭當成「這個狀態有多好」來讀的那 一刻。</p>
 <p>兩欄準確度在四個 seed 下分不開，而且那也不是重點；真要說的話沒釘住的那列分數還略好一點——這 正是為什麼「可識別性」要從公式論證，而不是從排行榜論證。</p>
-<h2>prioritised replay，與那棵 segment tree</h2>
+<h3>prioritised replay，與那棵 segment tree</h3>
 <img alt="img" src="https://raw.githubusercontent.com/KingRei/100DaysPython/master/day%2076%20-%20dqn%20family/imgs/day76_4.png">
 <p>照 TD 誤差取樣，會改掉 loss 當初定義在哪個分布上，所以要用 importance-sampling 權重補回來：</p>
 <pre><code>w = (1.0 / (self.n * np.maximum(p, 1e-12))) ** self.beta
@@ -160,7 +161,7 @@ w = w / w.max()</code></pre>
    6         6.04            84%  永遠走不到        200
    7         7.82            32%  永遠走不到        200</code></pre>
 <p>seed 2 只有 <strong>70%</strong> 的格子選的動作跟最佳策略一致，照樣走出 13 步的最佳路線——因為那條路只會 經過十幾格。seed 6 跟 <code>Q*</code> 一致的格子比誰都多（84%），卻完全走不到——它錯的那幾格剛好在路上。 照誤差排也沒用：seed 4 的 2.25 卡住了，而 seed 2 的 0.60 與 seed 0 的 1.85 沒有。策略是對值取 argmax，那是一個階梯函數：<strong>loss 曲線看不出你拿到的是哪一種。</strong></p>
-<h2>四個不會報錯的壞法</h2>
+<h3>四個不會報錯的壞法</h3>
 <p><strong>把 loss 當成你真正在乎的東西。</strong> 上面八次裡有六次永遠走不到終點，而誤差那一欄並不是照這個 順序排的。</p>
 <p><strong>讓目標邊配邊動。</strong> ablation 的第二、三列（只差這一個零件）：只有 replay buffer 時八次還有 兩次收在 rms 50 以上，加了 target network 之後是零次。</p>
 <p><strong>相信一個「參數共用的函數」上的 max。</strong> 那個高估不是資料的雜訊，是近似在動作之間滲漏。</p>
@@ -193,7 +194,7 @@ w = w / w.max()</code></pre>
 2           62        12.00       11.52, 12.00, 12.00  592 / 600</code></pre>
 <p>同一個網路、同樣的預算、其他都一樣，24,000 步訓練、各三個 seed。十二塊磚就是整個台面，所以 疊兩個畫面的 agent 幾乎每次都清台，而只看一個畫面的<strong>一次都沒有</strong>——600 回合裡一次都沒有。 這不是調參的差別：只看一個畫面的 agent 被問了一個它的輸入回答不了的問題，而解法是改輸入， 不是改演算法。</p>
 <p>模組裡直接用 assert 把這件事釘住：同一顆球在同一格、一個往右上、一個往左下，產生的輸入陣列 <strong>完全相同</strong>。</p>
-<h3>拿什麼來比</h3>
+<p>拿什麼來比？兩個不需要學習的對照：</p>
 <pre><code>策略           平均分數  清台次數   平均存活步數
 -------------  --------  ---------  ------------
 亂走           0.60      0 / 200    9.5
@@ -209,6 +210,7 @@ DQN，兩個畫面  11.52     192 / 200  153.4</code></pre>
 <p>在懸崖上這兩個零件都拿掉了一種失敗模式。在這裡只有一個有用，而且它用得很徹底：沒有 replay buffer，agent 一次只拿一筆轉移去訓練，從頭到尾爬不起來。<strong>target network 在這個任務上量不出 任何差別</strong>——這句話值得講出來，因為只看懸崖的話，我大可以宣稱它永遠重要。</p>
 <h2>真實世界裡長什麼樣</h2>
 <p>這一頁上的每一個東西都是真 DQN 的形狀：一個 replay buffer、一個每隔幾百次更新複製一次的 target network、兩個頭、一棵 sum tree，以及一條 Day 75 的 loss。真的那個多出來的是規模—— 輸入是原始像素而不是 62 個數字、疊四個畫面而不是兩個、buffer 裝一百萬筆、前面接一個讀畫面的 卷積骨幹——而那些修補在那邊只會更重要，不會更不重要，因為「狀態之間會互相滲漏」正是網路能處理 一個它從來沒列舉過的世界的原因。上面那個 Breakout 就是同一套設計，把每一個維度都轉小到塞得 進一個檔案裡；而它跟真的那個共用的那一個決定，正是關於輸入的那一個：<strong>一個 frame 是一張照片， 而一張會動的東西的照片不是一個狀態。</strong></p>
+<p>同一份設計用 PyTorch 寫一次的話，官方有兩個教學剛好接在這篇後面。 <a href="https://docs.pytorch.org/tutorials/intermediate/reinforcement_q_learning.html">Reinforcement Learning (DQN) Tutorial</a> 把今天這幾個零件搬到 CartPole 上，有三個差別值得看：它用 AdamW、用 Huber loss（<code>smooth_l1_loss</code>）， 而且 target network 不是每隔幾百次整批複製，是<strong>每一步挪一點點</strong>（<code>θ′ ← τθ + (1−τ)θ′</code>，τ = 0.005） ——跟這裡的整批複製要的是同一件事，讓標籤別跟著網路一起動；它的輸入也不是 one-hot，是四個連續 的浮點數。<a href="https://docs.pytorch.org/tutorials/intermediate/mario_rl_tutorial.html">Train a Mario-playing RL Agent</a> 則是上面那個打磚塊的全尺寸版本：卷積網路直接讀畫面、每四格畫面才動一次、把畫面疊起來餵進去， 用的估計式就是 double DQN。那個 <code>FrameStack</code> 存在的理由，跟這裡疊兩個畫面的理由是同一個。</p>
 <p>該給的出處：experience replay 是 Lin（1992），被 Mnih 等人（2013）拿去跑大規模；target network 出現在 Mnih 等人（2015）；double Q-learning 是 van Hasselt（2010），也就是 Day 75 在表格上用的那個版本，而 van Hasselt、Guez、Silver（2016）是把同一個估計式放進 DQN； dueling 兩頭是 Wang 等人（2016）；prioritised replay 是 Schaul 等人（2016）；七個狀態的反例 是 Baird（1995）。</p>
 <p>可以直接跑的模組、notebook，以及把這些全部動畫化的互動頁面都在 repo 裡： <a href="https://github.com/KingRei/100DaysPython/tree/master/day%2076%20-%20dqn%20family">day 76 on GitHub</a></p>
 </body>
